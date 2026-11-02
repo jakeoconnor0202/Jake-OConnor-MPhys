@@ -30,9 +30,9 @@ def countRatePlot(GRB, lc_data):
     upper_section = lc_data["upper_limits"]["PC"]
 
     if upper_section is not None:
-        count_time = upper_section["Time"]
-        count_time_errpos = upper_section["TimePos"]
-        count_time_errneg = upper_section["TimeNeg"]
+        upper_time = upper_section["Time"]
+        upper_time_errpos = upper_section["TimePos"]
+        upper_time_errneg = upper_section["TimeNeg"]
         upper_rate = upper_section["UpperLimit"]
 
     for section in light_curve: # First plot is for the full band light curve
@@ -42,13 +42,13 @@ def countRatePlot(GRB, lc_data):
         if curve_section is None:
             continue
 
-        count_time = curve_section["Time"].to_numpy() # Assign variables for time and the positive and negative errors
-        count_time_errpos = curve_section["TimePos"].to_numpy()
-        count_time_errneg = curve_section["TimeNeg"].to_numpy()
+        count_time = curve_section["Time"] # Assign variables for time and the positive and negative errors
+        count_time_errpos = curve_section["TimePos"]
+        count_time_errneg = curve_section["TimeNeg"]
 
-        rate = curve_section["Rate"].to_numpy() # Assign variables for count rate, and the positive and negative errors
-        rate_errpos = curve_section["RatePos"].to_numpy()
-        rate_errneg = curve_section["RateNeg"].to_numpy()
+        rate = curve_section["Rate"] # Assign variables for count rate, and the positive and negative errors
+        rate_errpos = curve_section["RatePos"]
+        rate_errneg = curve_section["RateNeg"]
 
         valid = (count_time > 0) & (rate > 0)
 
@@ -58,8 +58,8 @@ def countRatePlot(GRB, lc_data):
                     fmt="o", color=colours[colour], markersize=3, capsize=0, label=section)
 
     if upper_section is not None:
-        plt.errorbar(count_time, upper_rate,
-                    xerr=np.abs(np.vstack((count_time_errneg, count_time_errpos))),
+        plt.errorbar(upper_time, upper_rate,
+                    xerr=np.abs(np.vstack((upper_time_errneg, upper_time_errpos))),
                     fmt="v", color=colours[-1], markersize=4,
                     capsize=0, label="PC Upper Limits")
 
@@ -71,7 +71,7 @@ def countRatePlot(GRB, lc_data):
     plt.legend()
     plt.grid(True, which="both", alpha=0.2)
     plt.tight_layout()
-    plt.savefig(f"lightcurve_plots/{GRB} Swift-XRT Count Rate Light Curve.png", dpi=300, bbox_inches="tight")
+    #plt.savefig(f"lightcurve_plots/{GRB} Swift-XRT Count Rate Light Curve.png", dpi=300, bbox_inches="tight")
     plt.show()
 
 def getRedshift(GRB):
@@ -160,13 +160,15 @@ def storeCurveData(GRB):
         stored_data["luminosity"][name] = fluxLuminosityConversion(z,
                                                                    flux_data["Gamma"],
                                                                    flux_data["Time"],
+                                                                   flux_data["TimePos"],
+                                                                   flux_data["TimeNeg"],
                                                                    flux_data["Flux"],
                                                                    flux_data["FluxPos"],
                                                                    flux_data["FluxNeg"])
         
     return stored_data
 
-def fluxLuminosityConversion(z, gamma, count_time, flux, flux_errpos, flux_errneg):
+def fluxLuminosityConversion(z, gamma, count_time, count_time_errpos, count_time_errneg, flux, flux_errpos, flux_errneg):
     '''Convert X-ray energy flux into rest-frame luminosity density'''
 
     if z is None:
@@ -198,9 +200,59 @@ def fluxLuminosityConversion(z, gamma, count_time, flux, flux_errpos, flux_errne
     lum_errneg = flux_density_errneg * K
 
     time_rest = count_time / (1 + z) # Convert time to rest frame time
+    time_errpos = count_time_errpos / (1 + z)
+    time_errneg = count_time_errneg / (1 + z)
 
-    return {"Time": time_rest, "Luminosity": luminosity, "LuminosityPos": lum_errpos, "LuminosityNeg": lum_errneg}
+    return {"Time": time_rest, "TimePos": time_errpos, "TimeNeg": time_errneg, "Luminosity": luminosity, "LuminosityPos": lum_errpos, "LuminosityNeg": lum_errneg}
 
-redshift_data = pd.read_csv("datasets/redshift.txt")
-data = storeCurveData("GRB 060218")
-countRatePlot("GRB 060218", data)
+def luminosityPlot(GRB, stored_data):
+    '''Plots the luminosity data against rest frame time for a chosen GRB'''
+
+    z = stored_data["redshift"] # Check if redshift is available, if not, no conversion will have occured
+
+    if z is None:
+        raise ValueError(f"No redshift available for {GRB}, so luminosity plot cannot be produced.")
+
+    plt.figure(figsize=(10, 6))
+
+    light_curve = ["WT", "PC"]
+    colours = ["#498DC4", "#3B27AB"]
+
+    for i, section in enumerate(light_curve):
+
+        curve_section = stored_data["luminosity"][section]
+
+        if curve_section is None:
+            continue
+
+        time = curve_section["Time"]
+        luminosity = curve_section["Luminosity"]
+        lum_errpos = curve_section["LuminosityPos"]
+        lum_errneg = curve_section["LuminosityNeg"]
+
+        valid = (time > 0) & (luminosity > 0)
+
+        plt.errorbar(time[valid], luminosity[valid],
+                     xerr=np.abs(np.vstack((curve_section["TimeNeg"][valid], curve_section["TimePos"][valid]))),
+                     yerr=np.vstack((lum_errneg[valid], lum_errpos[valid])),
+                     fmt="o", color=colours[i], markersize=3,
+                     capsize=0, label=section)
+
+    plt.xscale("log")
+    plt.yscale("log")
+    plt.xlabel("Rest frame time (s)")
+    plt.ylabel(r"Luminosity density (erg s$^{-1}$ Hz$^{-1}$)")
+    plt.title(f"{GRB} Swift/XRT Luminosity Light Curve")
+    plt.legend()
+    plt.grid(True, which="both", alpha=0.2)
+    plt.tight_layout()
+    #plt.savefig(f"luminosity_plots/{GRB} Swift-XRT Luminosity Light Curve.png", dpi=300, bbox_inches="tight")
+    plt.show()
+
+redshift_data = pd.read_csv("datasets/redshifts.txt")
+
+GRB = "GRB 080710"
+data = storeCurveData(GRB)
+
+countRatePlot(GRB, data)
+luminosityPlot(GRB, data)

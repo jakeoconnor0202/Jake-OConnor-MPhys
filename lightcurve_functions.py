@@ -98,6 +98,10 @@ def storeCurveData(GRB):
     burst_data = LoadBurstAnalyserData(GRB)
     z = getRedshift(GRB)
 
+    if "XRT" not in burst_data: # Temporary -- if no XRT data, the light curve data is not stored
+        print(f"{GRB} has no XRT data available.")
+        return None
+
     # Create dictionary for this GRB
     stored_data = {"GRB": GRB,
                    "redshift": z,
@@ -134,7 +138,7 @@ def storeCurveData(GRB):
         
     for name in ["WT", "PC"]:
         section = f"XRTBand_{name}_incbad"
-        if section not in burst_data["XRT"]["Datasets"]:
+        if "XRT" not in burst_data or section not in burst_data["XRT"]["Datasets"]:
             stored_data["flux_data"][name] = None
             stored_data["luminosity"][name] = None
             continue
@@ -251,8 +255,11 @@ def luminosityPlot(GRB, stored_data):
 
 redshift_data = pd.read_csv("datasets/redshifts.txt")
 
-GRB = "GRB 080710"
+
+'''
+GRB = "060218"
 data = storeCurveData(GRB)
 
 countRatePlot(GRB, data)
 luminosityPlot(GRB, data)
+'''

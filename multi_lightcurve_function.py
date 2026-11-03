@@ -6,7 +6,7 @@ def multipleCountRatePlot(grb_data):
     """
     Plot the Swift/XRT count-rate light curves for multiple GRBs.
     """
-
+    print(f"Creating count rate against rest frame time plot for {len(grb_data)} GRBs")
     fig, ax = plt.subplots(figsize=(10, 6))
 
     colours = {"WTSLEW": "#5D5D5D", "WT": "#363636", "PC": "#1B1B1B", "upper_limit": "#000000"} # Different colours for different decay modes
@@ -60,18 +60,62 @@ def multipleCountRatePlot(grb_data):
 
     ax.set_xscale("log")
     ax.set_yscale("log")
-    ax.set_xlabel("Rest-frame time (s)")
+    ax.set_xlabel("Rest frame time (s)")
     ax.set_ylabel(r"Count rate (counts s$^{-1}$)")
     ax.set_title("Swift/XRT Count-rate Light Curves for 21 GRBs occuring in 2014")
-    ax.grid(True, which="both", alpha=0.2)
-    plt.savefig(f"multi_lightcurve_plots/Count-rate Light Curves for {len(GRB_list)} GRBs")
+    #plt.savefig(f"multi_lightcurve_plots/Count-rate Light Curves for {len(GRB_list)} GRBs")
     #ax.legend(fontsize=8)
     plt.tight_layout()
     plt.show()
 
 
+def multipleLuminosityPlot(grb_data):
+    """
+    Plot the Swift/XRT luminosity light curves for multiple GRBs.
+    """
+    print(f"Creating luminosity againt rest frame time plot for {len(grb_data)} GRBs")
+    fig, ax = plt.subplots(figsize=(10, 6))
 
+    colours = {"WT": "#363636", "PC": "#1B1B1B"} # Different colours for different detecting modes
 
+    for burst in grb_data:
+        
+        GRB = burst["GRB"]
+        z = burst["redshift"]
+
+        if z is None:
+            print(f"Skipping GRB {GRB}: no redshift available.")
+            continue
+
+        light_curve = ["WT", "PC"]
+
+        for i, section in enumerate(light_curve):
+
+            curve_section = burst["luminosity"][section]
+
+            if curve_section is None:
+                continue
+
+            time = curve_section["Time"]
+            luminosity = curve_section["Luminosity"]
+            lum_errpos = curve_section["LuminosityPos"]
+            lum_errneg = curve_section["LuminosityNeg"]
+
+            valid = (time > 0)
+
+            ax.errorbar(time[valid], luminosity,
+                        xerr=np.abs(np.vstack((curve_section["TimeNeg"][valid], curve_section["TimePos"][valid]))),
+                        yerr=np.vstack((lum_errneg[valid], lum_errpos[valid])),
+                        fmt='.', color=colours[section], markersize=3, capsize=0, alpha=0.2, label=f"{GRB} ({section})")
+
+    ax.set_xscale("log")
+    ax.set_yscale("log")
+    ax.set_xlabel("Rest frame time (s)")
+    ax.set_ylabel(r"Luminosity density (erg s$^{-1}$ Hz$^{-1}$)")
+    ax.set_title(f"Swift/XRT Luminosity Light Curves for {len(grb_data)}GRBs")
+    plt.tight_layout()
+    plt.savefig(f"multi_lightcurve_plots/Luminosity Light Curves for {len(grb_data)}GRBs.png", dpi=300, bbox_inches="tight")
+    plt.show()
 
 
 GRB_list = ["140102A",
@@ -104,7 +148,7 @@ for GRB in GRB_list:
     if data is not None:
         grb_data.append(data) # End up with a list of the dictionaries formed using storeCurveData
 
-multipleCountRatePlot(grb_data)
+multipleLuminosityPlot(grb_data)
 
 '''"140614A",
 "140620A",

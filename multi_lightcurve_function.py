@@ -73,48 +73,59 @@ def multipleLuminosityPlot(grb_data):
     """
     Plot the Swift/XRT luminosity light curves for multiple GRBs.
     """
-    print(f"Creating luminosity againt rest frame time plot for {len(grb_data)} GRBs")
+    print(f"Creating luminosity againt rest frame time plot")
     fig, ax = plt.subplots(figsize=(10, 6))
-
-    colours = {"WT": "#363636", "PC": "#1B1B1B"} # Different colours for different detecting modes
+    GRB_plot_count = 0
 
     for burst in grb_data:
         
         GRB = burst["GRB"]
         z = burst["redshift"]
 
-        if z is None:
+        if z is None: # Skip for missing redshift
             print(f"Skipping GRB {GRB}: no redshift available.")
             continue
 
-        light_curve = ["WT", "PC"]
+        available_curves = [burst["luminosity"].get(section) for section in ["WTSLEW", "WT", "PC"] if burst["luminosity"].get(section) is not None] # Get the available curve sections
 
-        for i, section in enumerate(light_curve):
+        if not available_curves: # Skip for missing data
+            print(f"Skipping GRB {GRB}: no luminosity data available.")
+            continue
 
-            curve_section = burst["luminosity"][section]
+        time_rest = np.concatenate([curve["TimeRest"] for curve in available_curves])
+        time_errpos = np.concatenate([curve["TimeRestPos"] for curve in available_curves])
+        time_errneg = np.concatenate([curve["TimeRestNeg"] for curve in available_curves])
 
-            if curve_section is None:
-                continue
+        luminosity = np.concatenate([curve["Luminosity"] for curve in available_curves])
+        lum_errpos = np.concatenate([curve["LuminosityPos"] for curve in available_curves])
+        lum_errneg = np.concatenate([curve["LuminosityNeg"] for curve in available_curves])
+        
+        # Sort all measurements into chronological order
+        order = np.argsort(time_rest)
 
-            time = curve_section["Time"]
-            luminosity = curve_section["Luminosity"]
-            lum_errpos = curve_section["LuminosityPos"]
-            lum_errneg = curve_section["LuminosityNeg"]
+        time_rest = time_rest[order]
+        time_errpos = time_errpos[order]
+        time_errneg = time_errneg[order]
+        luminosity = luminosity[order]
+        lum_errpos = lum_errpos[order]
+        lum_errneg = lum_errneg[order]
 
-            valid = (time > 0)
+        valid = ((time_rest > 0) & (luminosity > 0) & np.isfinite(time_rest) & np.isfinite(luminosity)) # Check for invalid times and luminosities
 
-            ax.errorbar(time[valid], luminosity,
-                        xerr=np.abs(np.vstack((curve_section["TimeNeg"][valid], curve_section["TimePos"][valid]))),
-                        yerr=np.vstack((lum_errneg[valid], lum_errpos[valid])),
-                        fmt='.', color=colours[section], markersize=3, capsize=0, alpha=0.2, label=f"{GRB} ({section})")
+        ax.errorbar(time_rest[valid], luminosity[valid],
+                    xerr=np.abs(np.vstack((time_errneg[valid], time_errpos[valid]))),
+                    yerr=np.vstack((lum_errneg[valid], lum_errpos[valid])),
+                    fmt='-', markersize=3, color="#020202", capsize=0, alpha=0.2, label=GRB)            
+        
+        GRB_plot_count = GRB_plot_count + 1
 
     ax.set_xscale("log")
     ax.set_yscale("log")
     ax.set_xlabel("Rest frame time (s)")
     ax.set_ylabel(r"Luminosity density (erg s$^{-1}$ Hz$^{-1}$)")
-    ax.set_title(f"Swift/XRT Luminosity Light Curves for {len(grb_data)}GRBs")
+    ax.set_title(f"Swift/XRT Luminosity Light Curves for {GRB_plot_count} GRBs")
     plt.tight_layout()
-    plt.savefig(f"multi_lightcurve_plots/Luminosity Light Curves for {len(grb_data)}GRBs.png", dpi=300, bbox_inches="tight")
+    plt.savefig(f"multi_lightcurve_plots/Luminosity Light Curves for {GRB_plot_count} GRBs.png", dpi=300, bbox_inches="tight")
     plt.show()
 
 
@@ -138,7 +149,17 @@ GRB_list = ["140102A",
             "140512A",
             "140515A",
             "140518A",
-            "140606B",] # GRBs that will be plotted
+            "140606B",
+"140622A",
+"140623A",
+"140629A",
+"140703A",
+"140710A",
+"140801A",
+"140808A",
+"140903A",
+"140907A",
+"140930B",] # GRBs that will be plotted
 
 grb_data = [] # Start the list of GRB data empty
 
@@ -150,8 +171,8 @@ for GRB in GRB_list:
 
 multipleLuminosityPlot(grb_data)
 
-'''"140614A",
-"140620A",
+'''"140614A", html error
+"140620A", html error
 "140622A",
 "140623A",
 "140629A",

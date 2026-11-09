@@ -5,11 +5,11 @@ import pandas as pd
 from astropy.cosmology import FlatLambdaCDM
 
 def loadLightCurveData(GRB, include_bad='yes'):
-    '''Load a chosen GRB so the lightcurve can be plotted'''
+    '''Load a the light curve data for a chosen GRB'''
     return udg.getLightCurves(GRBName=GRB,
                               saveData=False, # Does not download the data itself just loads it
                               returnData=True, # Return measurements in Python
-                              incbad=include_bad, # Exlude the data with unreliable centroids
+                              incbad=include_bad, # Include the data with unreliable centroids
                               silent=False) # Show progress messages
 
 def LoadBurstAnalyserData(GRB):
@@ -17,6 +17,14 @@ def LoadBurstAnalyserData(GRB):
     return udg.getBurstAnalyser(GRBName=GRB,
                                 returnData=True, # Return retrieved info
                                 saveData=False) # Don't save the data to a file
+
+def loadSpectrumData(GRB):
+    '''Load the spectral fit data for a chosen GRB'''
+    return udg.getSpectra(GRBName=GRB,
+                          returnData=True, # Return info
+                          saveData=False,
+                          saveImages=False)
+
 
 def countRatePlot(GRB, lc_data):
     '''Plots all available sections of the count rate against time to create a light curve for a chosen GRB'''
@@ -97,6 +105,7 @@ def storeCurveData(GRB):
     lc_data = loadLightCurveData(GRB)
     burst_data = LoadBurstAnalyserData(GRB)
     z = getRedshift(GRB)
+    spectrum_parameters = getSpectrumParameters(GRB)
 
     if "XRT" not in burst_data: # Temporary -- if no XRT data, the light curve data is not stored
         print(f"{GRB} has no XRT data available.")
@@ -105,6 +114,7 @@ def storeCurveData(GRB):
     # Create dictionary for this GRB
     stored_data = {"GRB": GRB,
                    "redshift": z,
+                   "spectrum_parameters": spectrum_parameters,
                    "light_curves": {},
                    "upper_limits": {},
                    "flux_data": {},
@@ -136,78 +146,96 @@ def storeCurveData(GRB):
                                              "TimeNeg": upper_section["TimeNeg"].to_numpy(),
                                              "UpperLimit": upper_section["UpperLimit"].to_numpy()}
         
-    for name in ["WT", "PC"]:
+    for name in ["WT", "PC"]: # Store the Burst analyser data
         section = f"XRTBand_{name}_incbad"
-        if "XRT" not in burst_data or section not in burst_data["XRT"]["Datasets"]:
+
+        if section not in burst_data["XRT"]["Datasets"]: # Ignore if nothing to store
             stored_data["flux_data"][name] = None
-            stored_data["luminosity"][name] = None
             continue
 
         data = burst_data["XRT"][section]
         flux_data = {"Time": data["Time"].to_numpy(),
                      "TimePos": data["TimePos"].to_numpy(),
                      "TimeNeg": data["TimeNeg"].to_numpy(),
-                     "Flux": data["Flux"].to_numpy(),
-                     "FluxPos": data["FluxPosWithECFErr"].to_numpy(),
-                     "FluxNeg": data["FluxNegWithECFErr"].to_numpy(),
-                     "Gamma": data["Gamma"].to_numpy(),
-                     "GammaPos": data["GammaPos"].to_numpy(),
-                     "GammaNeg": data["GammaNeg"].to_numpy(),
-                     "ECF": data["ECF"].to_numpy()}
+                    "Flux": data["Flux"].to_numpy(),
+                    "FluxPos": data["FluxPosWithECFErr"].to_numpy(),
+                    "FluxNeg": data["FluxNegWithECFErr"].to_numpy(),
+                    "Gamma": data["Gamma"].to_numpy(),
+                    "GammaPos": data["GammaPos"].to_numpy(),
+                    "GammaNeg": data["GammaNeg"].to_numpy(),
+                    "ECF": data["ECF"].to_numpy()}
 
         stored_data["flux_data"][name] = flux_data
 
-        if z is None:
-            stored_data["luminosity"][name] = None
-            continue
+    if z is None or spectrum_parameters is None: # If no z, gamma or ECf, then the luminosity conversion is not performed
+        stored_data["luminosity"] = {"WTSLEW": None,
+                                     "WT": None,
+                                     "PC": None}
 
-        stored_data["luminosity"][name] = fluxLuminosityConversion(z,
-                                                                   flux_data["Gamma"],
-                                                                   flux_data["Time"],
-                                                                   flux_data["TimePos"],
-                                                                   flux_data["TimeNeg"],
-                                                                   flux_data["Flux"],
-                                                                   flux_data["FluxPos"],
-                                                                   flux_data["FluxNeg"])
-        
+    else: # Calculate luminosity using the fixed ECF and photon index
+        ecf = spectrum_parameters["ECF"]
+        gamma = spectrum_parameters["Gamma"]
+
+        for section in ["WTSLEW", "WT", "PC"]:
+            curve = stored_data["light_curves"][section]
+
+            if curve is None: # Ignore for missing sections
+                stored_data["luminosity"][section] = None
+                continue
+
+            stored_data["luminosity"][section] = countRateLuminosityConversion(z, gamma, ecf, # Run the count rate conversion function if all conditions are met
+                                                                               curve["Time"],
+                                                                               curve["TimePos"],
+                                                                               curve["TimeNeg"],
+                                                                               curve["Rate"],
+                                                                               curve["RatePos"],
+                                                                               curve["RateNeg"])
+            
     return stored_data
 
-def fluxLuminosityConversion(z, gamma, count_time, count_time_errpos, count_time_errneg, flux, flux_errpos, flux_errneg):
-    '''Convert X-ray energy flux into rest-frame luminosity density'''
+def countRateLuminosityConversion(z, gamma, ecf, obs_time, obs_time_errpos, obs_time_errneg, rate, rate_errpos, rate_errneg):
+    '''Convert count rate into rest frame luminosity density using fixed ECF and a fixed photon index'''
 
     if z is None:
         raise ValueError("No redshift available; luminosity conversion cannot be performed")
-    
+
     d_L = FlatLambdaCDM(H0=70, Om0=0.3).luminosity_distance(z).to("cm").value # Luminosity distance calculation using 70 kms^-1 Mpc^-1 Hubble constant (CITE), and the matter density parameter 0.3
 
-    E1 = 0.3 # Shift lower energy band keV
-    E2 = 10.0 # Upper limit of the XRT energy band, these are the limits of integration
-    E_nu = 1.0 # Reference energy where flux denisty is calculated
+    E1 = 0.3 # Lower energy limit (keV) of the band
+    E2 = 10.0 # Upper energy limit (keV)
+    E_nu = 1.0 # Reference energy
 
-    p = 2 - gamma # Defined as the integrand of a power law with exponent 1 - gamma
+    flux = rate * ecf # Convert count rate to the observed flux
+    flux_errpos = rate_errpos * ecf 
+    flux_errneg = np.abs(rate_errneg) * ecf
 
-    conversion = np.empty_like(gamma, dtype=float) # Create an array that is empty but the same size as gamma, to hold conversion factors
-    near_two = np.isclose(p, 0, atol=1e-8) # For observations where p is zero / gamma is two, within the tolerance specified
+    p = 2 - gamma
+    if np.isclose(p, 0, atol=1e-8): # Edge case for p being close to 0
+        conversion = 4.13e-18 / np.log(E2 / E1)
+    else:
+        conversion = (4.13e-18 * E_nu**(1 - gamma) * p / (E2**p - E1**p))
 
-    conversion[near_two] = (4.13e-18 / np.log(E2 / E1)) # Using Planck constant in keVs, conversion for gamma~2 is done
-    conversion[~near_two] = ((4.13e-18 * E_nu**(1 - gamma[~near_two]) * p[~near_two]) / (E2**p[~near_two] - E1**p[~near_two])) # if gamma is not 2, then this is the conversion
-
-    flux_density = flux * conversion
+    flux_density = flux * conversion # Flux density
     flux_density_errpos = flux_errpos * conversion
-    flux_density_errneg = np.abs(flux_errneg) * conversion
+    flux_density_errneg = flux_errneg * conversion
 
-    beta = gamma - 1 # Use photon index conversion in paper to get spectral index (CITE)
+    beta = gamma - 1
+    K = 4 * np.pi * d_L**2 * (1 + z)**(beta - 1) # Calculate the k correction
 
-    K = 4 * np.pi * d_L**2 * (1 + z)**(beta - 1) # K corrected luminosity density at 1 keV
-    luminosity = flux_density * K
+    luminosity = flux_density * K # Calculate luminosity using the flux density and k correction given the fixed gamma
     lum_errpos = flux_density_errpos * K
     lum_errneg = flux_density_errneg * K
 
-    time_rest = count_time / (1 + z) # Convert time to rest frame time
-    time_errpos = count_time_errpos / (1 + z)
-    time_errneg = count_time_errneg / (1 + z)
+    time_rest = obs_time / (1 + z) # Convert observed time to restframe time
+    time_rest_errpos = obs_time_errpos / (1 + z)
+    time_rest_errneg = obs_time_errneg / (1 + z)
 
-    return {"Time": time_rest, "TimePos": time_errpos, "TimeNeg": time_errneg, "Luminosity": luminosity, "LuminosityPos": lum_errpos, "LuminosityNeg": lum_errneg}
+    return {"TimeRest": time_rest,
+            "TimeRestPos": time_rest_errpos,
+            "TimeRestNeg": time_rest_errneg,
+            "Luminosity": luminosity,
+            "LuminosityPos": lum_errpos,
+            "LuminosityNeg": lum_errneg}
 
 def luminosityPlot(GRB, stored_data):
     '''Plots the luminosity data against rest frame time for a chosen GRB'''
@@ -229,15 +257,15 @@ def luminosityPlot(GRB, stored_data):
         if curve_section is None:
             continue
 
-        time = curve_section["Time"]
+        time_rest = curve_section["TimeRest"]
         luminosity = curve_section["Luminosity"]
         lum_errpos = curve_section["LuminosityPos"]
         lum_errneg = curve_section["LuminosityNeg"]
 
-        valid = (time > 0) & (luminosity > 0)
+        valid = (time_rest > 0) & (luminosity > 0)
 
-        plt.errorbar(time[valid], luminosity[valid],
-                     xerr=np.abs(np.vstack((curve_section["TimeNeg"][valid], curve_section["TimePos"][valid]))),
+        plt.errorbar(time_rest[valid], luminosity[valid],
+                     xerr=np.abs(np.vstack((curve_section["TimeRestNeg"][valid], curve_section["TimeRestPos"][valid]))),
                      yerr=np.vstack((lum_errneg[valid], lum_errpos[valid])),
                      fmt="o", color=colours[i], markersize=3,
                      capsize=0, label=section)
@@ -250,16 +278,40 @@ def luminosityPlot(GRB, stored_data):
     plt.legend()
     plt.grid(True, which="both", alpha=0.2)
     plt.tight_layout()
-    #plt.savefig(f"luminosity_plots/{GRB} Swift-XRT Luminosity Light Curve.png", dpi=300, bbox_inches="tight")
+    #plt.savefig(f"luminosity_plots/{GRB} Swift XRT Luminosity Light Curve.png", dpi=300, bbox_inches="tight")
     plt.show()
 
+def getSpectrumParameters(GRB):
+    '''Retrieve the ECF and time averaged PC photon index for a chosen GRB'''
+
+    GRB_ID = GRB.upper().replace("GRB", "").strip() # Make sure the GRB name is the same format as the redshift data load
+
+    match = ecf_data[ecf_data["GRB"] == GRB_ID] # Find the ECF
+
+    if match.empty: # If no ECF is in the file
+        print(f"Ignoring {GRB} as there is no ECF available.")
+        return None
+
+    ecf = float(match.iloc[0]["ECF"]) # Assign a variable to the ECF
+    spectrum_data = loadSpectrumData(GRB) # Find time-averaged spectrum using swifttools data load function
+
+    try:
+        pc_fit = spectrum_data["interval0"]["PC"]["PowerLaw"] # Interval0 is the standard time averaged spectrum
+
+        gamma = pc_fit["Gamma"]
+        gamma_errpos = pc_fit["GammaPos"]
+        gamma_errneg = pc_fit["GammaNeg"]
+
+    except KeyError: # If no time averaged spectrum is available, nothing is returned
+        print(f"Skipping {GRB}: no time-averaged PC spectrum available.")
+        return None
+
+    return {"ECF": ecf,
+            "Gamma": gamma,
+            "GammaPos": gamma_errpos,
+            "GammaNeg": gamma_errneg}
+
+
 redshift_data = pd.read_csv("datasets/redshifts.txt")
-
-
-'''
-GRB = "060218"
-data = storeCurveData(GRB)
-
-countRatePlot(GRB, data)
-luminosityPlot(GRB, data)
-'''
+ecf_data = pd.read_csv("datasets/ECF_values_sprs.csv", dtype={"GRB": str})
+ecf_data["GRB"] = (ecf_data["GRB"].str.strip().str.upper().str.replace("GRB", "", regex=False)) # Ensure consistent formatting

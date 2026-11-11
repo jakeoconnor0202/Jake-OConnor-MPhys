@@ -1,9 +1,29 @@
 import matplotlib.pyplot as plt
 import numpy as np
-from lightcurve_functions import storeCurveData, countRatePlot, luminosityPlot
+from pkl_lightcurve_functions import storePickleCurveData, countRatePlot, luminosityPlot, swift_mapping
 
-GRB = "060218"
-data = storeCurveData(GRB)
 
-countRatePlot(GRB, data)
-luminosityPlot(GRB, data)
+row_number = 69
+swiftID = swift_mapping.index[row_number]
+GRB_name = swift_mapping.iloc[row_number]["GRB"]
+
+print(f"{GRB_name} (ID: {swiftID})")
+
+GRB_data = storePickleCurveData(swiftID)
+
+if GRB_data is not None:
+
+    print(f"GRB: {GRB_data['GRB']}")
+    print(f"Swift ID: {GRB_data['swift_id']}")
+    print(f"Redshift: {GRB_data['redshift']}")
+
+    print("\nAvailable light curves:")
+
+    for section, data in GRB_data["light_curves"].items():
+        if data is None:
+            print(f"{section}: Not available")
+        else:
+            print(f"{section}: {len(data['Time'])} measurements")
+
+    countRatePlot(swiftID, GRB_data)
+    luminosityPlot(GRB_data["GRB"], GRB_data)

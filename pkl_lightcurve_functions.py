@@ -307,14 +307,9 @@ mapping_table = Path("datasets/swift_grb_mappings.csv")
 
 swift_mapping = pd.read_csv(mapping_table, dtype={"Swift_ID": str}) # Load the mapping table
 standard_name = swift_mapping["GRB"].str.fullmatch(r"GRB\s+\d{6}[A-Z]?", case=False, na=False) # Only keep standard GRB names
-
 swift_mapping = swift_mapping[standard_name].copy()
-swift_mapping = swift_mapping[(swift_mapping["Has_Pickle"]) & (swift_mapping["Has_Redshift_Entry"])].copy() # Only keep entries with pickle files and a redshift
-
 swift_mapping["GRB_ID"] = (swift_mapping["GRB"].str.extract(r"(\d{6}[A-Z]?)", expand=False).str.upper()) # Extract GRB name
-
 swift_mapping = swift_mapping.set_index("Swift_ID") # Use swift ID as the lookup index
-
 
 redshift_data = pd.read_csv("datasets/redshifts.txt")
 redshift_data["GRB"] = redshift_data["GRB"].str.strip().str.upper() # Consistent formatting for redshifts

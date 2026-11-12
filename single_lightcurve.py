@@ -2,8 +2,11 @@ import matplotlib.pyplot as plt
 import numpy as np
 from pkl_lightcurve_functions import storePickleCurveData, countRatePlot, luminosityPlot, swift_mapping
 
+swift_mapping = swift_mapping[(swift_mapping["Has_Pickle"]) & (swift_mapping["Has_Redshift_Entry"])].copy() # Only keep entries with pickle files and a redshift
 
-row_number = 69
+print(f"{len(swift_mapping)} available GRBs")
+
+row_number = 104
 swiftID = swift_mapping.index[row_number]
 GRB_name = swift_mapping.iloc[row_number]["GRB"]
 

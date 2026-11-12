@@ -1,6 +1,6 @@
 import matplotlib.pyplot as plt
 import numpy as np
-from pkl_lightcurve_functions import storePickleCurveData, swift_mapping
+from pkl_lightcurve_functions import storePickleCurveData, storeObservedFluxData, swift_mapping
 
 def multipleCountRatePlot(grb_data):
     """
@@ -69,6 +69,38 @@ def multipleCountRatePlot(grb_data):
     plt.show()
 
 
+def multipleFluxPlot(grb_data, inc_errors=False):
+
+    fig, ax = plt.subplots(figsize=(12, 7))
+    GRB_plot_count =0
+
+    for grb in grb_data:
+        for mode, df in grb["flux_curves"].items():
+            valid = ((df["Time"] > 0) & (df["Flux"] > 0) & np.isfinite(df["Time"]) & np.isfinite(df["Flux"])) # Remove invalid values
+            df = df[valid]
+        
+        if inc_errors and {"FluxPos", "FluxNeg"}.issubset(df.columns):
+            ax.errorbar(df["Time"], df["Flux"],
+                        xerr=np.abs(np.vstack((df["TimeNeg"], df["TimePos"]))),
+                        yerr=np.abs(np.vstack((df["FluxNeg"], df["FluxPos"]))),
+                        fmt='-', markersize=3, color="#020202", capsize=0, alpha=0.1, label=GRB)            
+        else:
+            ax.plot(df["Time"], df["Flux"], linestyle='-', linewidth=1, color="#020202", alpha=0.1, label=GRB)
+
+        GRB_plot_count = GRB_plot_count + 1
+
+    ax.set_xscale("log")
+    ax.set_yscale("log")
+    ax.set_xlabel("Observed Time (s)")
+    ax.set_ylabel("X-ray Flux (erg cm$^{-2}$ s$^{-1}$)")
+    ax.set_title("Swift/XRT GRB Observed Flux Light Curves")
+    if inc_errors == True:
+        plt.savefig(f"multi_lightcurve_plots/Flux LCs for {GRB_plot_count} GRBs (with errors).png", dpi=300, bbox_inches="tight")
+    else:
+        plt.savefig(f"multi_lightcurve_plots/Flux LCs for {GRB_plot_count} GRBs.png", dpi=300, bbox_inches="tight")
+    plt.tight_layout()
+    plt.show()
+
 def multipleLuminosityPlot(grb_data, inc_errors=True):
     """
     Plot the Swift/XRT luminosity light curves for multiple GRBs with error bars included
@@ -83,7 +115,7 @@ def multipleLuminosityPlot(grb_data, inc_errors=True):
         z = burst["redshift"]
 
         if z is None: # Skip for missing redshift
-            print(f"Skipping GRB {GRB}: no redshift available.")
+            #print(f"Skipping GRB {GRB}: no redshift available.")
             continue
 
         available_curves = [burst["luminosity"].get(section) for section in ["WTSLEW", "WT", "PC"] if burst["luminosity"].get(section) is not None] # Get the available curve sections
@@ -115,7 +147,7 @@ def multipleLuminosityPlot(grb_data, inc_errors=True):
         if inc_errors == True:
             ax.errorbar(time_rest[valid], luminosity[valid],
                         xerr=np.abs(np.vstack((time_errneg[valid], time_errpos[valid]))),
-                        yerr=np.vstack((lum_errneg[valid], lum_errpos[valid])),
+                        yerr=np.abs(np.vstack((lum_errneg[valid], lum_errpos[valid]))),
                         fmt='-', markersize=3, color="#020202", capsize=0, alpha=0.2, label=GRB)            
         else:
             ax.plot(time_rest[valid], luminosity[valid], linestyle='-', linewidth=1.5, color="#020202", alpha=0.4, label=GRB)
@@ -136,20 +168,20 @@ def multipleLuminosityPlot(grb_data, inc_errors=True):
 
 grb_data = []  # Store the data for each GRB
 
-number_of_grbs = 557  # Number of rows to process
-
-for i in range(min(number_of_grbs, len(swift_mapping))):
+for i in range(len(swift_mapping)):
 
     swiftID = swift_mapping.index[i]  # Get Swift ID from the selected row
     GRB = swift_mapping.iloc[i]["GRB"]  # Get GRB name
 
-    print(f"Processing {i+1}/{number_of_grbs}: {GRB} ({swiftID})")
+    print(f"Processing {GRB} ({swiftID}): {i+1}/{len(swift_mapping)}")
 
-    data = storePickleCurveData(swiftID)
+    data = storeObservedFluxData(swiftID)
+    #data = storePickleCurveData(swiftID)
 
     if data is not None:
         grb_data.append(data)
 
-print(f"\nSuccessfully loaded data for {len(grb_data)} GRBs.")
+print(f"\nSuccessfully loaded data for {len(grb_data)} GRBs. Constructing plot")
 
-multipleLuminosityPlot(grb_data, inc_errors=False)
+#multipleLuminosityPlot(grb_data, inc_errors=False)
+multipleFluxPlot(grb_data, inc_errors=True)

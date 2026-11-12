@@ -6,7 +6,6 @@ from astropy.cosmology import FlatLambdaCDM
 import dill
 from pathlib import Path
 
-
 def loadPickleLightCurveData(swift_id):
     '''Load the saved light-curve data for a GRB using its Swift id'''
     swift_id = str(swift_id).zfill(8) # Ensure the id is 8 digits
@@ -112,7 +111,6 @@ def extractCurveSection(data, columns):
         return None
 
     return {column: data[column].to_numpy() for column in columns}
-
 
 def storePickleCurveData(swift_ID):
     '''Store the available light-curve data from a pickle file.'''
@@ -301,6 +299,39 @@ def getSpectrumParameters(swift_ID, GRB_ID):
             "Gamma": gamma,
             "GammaPos": gamma_errpos,
             "GammaNeg": gamma_errneg}
+
+def storeObservedFluxData(swift_ID):
+    """Extract observed flux light curves from pickle file
+    GRBs with or without flux uncertainties are included, and without flux measurements are excluded"""
+
+    lc_data = loadPickleLightCurveData(swift_ID)
+
+    if lc_data is None: # End if no empty data
+        return None
+
+    flux_curves = {} # Will store the curves
+
+    for mode in ["WTSLEW_incbad", "WT_incbad", "PC_incbad"]: # Check each observing modes to see if they are available
+        if mode not in lc_data:
+            continue
+
+        df = lc_data[mode]
+
+        if not {"Time", "Flux"}.issubset(df.columns): # Check that the needed columns are available first
+            continue
+
+        columns = [col for col in ["Time", "TimePos", "TimeNeg", "Flux", "FluxPos", "FluxNeg"] if col in df.columns] # Keep existing columns
+
+        flux_curves[mode] = df[columns].copy()
+
+    if not flux_curves:
+        return None
+
+    return {
+        "Swift_ID": str(swift_ID).zfill(8),
+        "flux_curves": flux_curves
+    }
+
 
 pickle_folder = Path("pickle_files")
 mapping_table = Path("datasets/swift_grb_mappings.csv")

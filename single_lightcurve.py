@@ -35,7 +35,7 @@ if GRB_data is not None:
     
     fig, ax = luminosityPlot(GRB_data["GRB"], GRB_data) # Call luminosity plot function (now returns values not create just yet)
 
-    local_fit = fitLocalDecay(GRB_data, t_break=200, n_points_each_side=5, fit_sections=("WTSLEW", "PC"))
+    local_fit = fitLocalDecay(GRB_data, t_break=200, time_range=1.25, exclude_ranges=GRB_data["exclude_ranges"])
 
     if local_fit is not None: # Only proceed if a fitting is completed
 
@@ -52,12 +52,12 @@ if GRB_data is not None:
         local_log_lum = local_result.eval(log_time=local_log_time)
         local_lum_line = 10**local_log_lum
 
-        ax.plot(local_time_line, local_lum_line, color="orange", linestyle="-", linewidth=2, label=fr"Local fit ($\alpha={local_alpha:.2f}, L_{{X,200s}}={L200:.4e}$)") # Plot the local time 
+        ax.plot(local_time_line, local_lum_line, color="orange", linestyle="-", linewidth=2, zorder=6, label=fr"Local fit ($\alpha={local_alpha:.2f}$)") # Plot the local time 
         ax.scatter(local_time_fit, local_lum_fit, color="orange", alpha=0.2, marker=".", zorder=5, label="Local fit measurements")
-        ax.scatter(200, L200, color="red", marker="x", s=40, zorder=8, label=r"$L_{X,200s}$")
+        ax.scatter(200, L200, color="red", marker="x", s=40, zorder=8, label=fr"$L_{{X,200s}}={L200:.4e} \ \mathrm{{erg\,s^{{-1}}\,Hz^{{-1}}}}$")
 
     fit_startpoint = 200
-    post_fit = fitPost200Decay(GRB_data, t_ref=200, fit_start=fit_startpoint, fit_sections=("WTSLEW", "PC")) # Fit all data after 200 s
+    post_fit = fitPost200Decay(GRB_data, t_ref=200, fit_start=fit_startpoint, fit_sections=("WTSLEW", "PC"), exclude_ranges=GRB_data["exclude_ranges"]) # Fit all data after 200 s
 
     if post_fit is not None: # Only if fitting found will this run - if not luminosity curve is displayed as usual
 
@@ -88,15 +88,12 @@ if GRB_data is not None:
             post_log_lum = post_result.eval(log_time=post_log_time)
             post_lum_line = 10**post_log_lum # Convert luminosity to logspace
 
-            ax.plot(post_time_line, post_lum_line, color="blue", linewidth=2, label=f"Post-200 s fit ($\\alpha={alpha:.2f}$)") # Plotting the post 200s alpha fit
+            ax.plot(post_time_line, post_lum_line, color="blue", linewidth=2, zorder=7, label=f"Post-200 s fit ($\\alpha={alpha:.2f}$)") # Plotting the post 200s alpha fit
             ax.scatter(post_time_fit, post_lum_fit, color="blue", alpha=0.2, marker=".", zorder=5, label="Post-200 s fit measurements") # Labelling of points used in fitting
 
-        print(f"\nPost-200 s decay index: {alpha:.4f}")
-        if alpha_error is not None:
-            print(f"Uncertainty: {alpha_error:.4f}")
-
-        print(f"Luminosity at 200s: {L200:.3e} erg/s")
-        print(f"Uncertainty: ±{L200_error:.3e} erg/s")
+        print(f"\nPost-200 s decay index: {alpha:.4f} ± {alpha_error:.4f}")
+        print(f"Luminosity at 200s: {L200:.3e} ± {L200_error:.3e} erg/s")
+        print(f"Log Luminosity at 200s: {logL200:.3e} ± {logL200_error:.3e} erg/s")
 
     ax.legend()
     fig.tight_layout()

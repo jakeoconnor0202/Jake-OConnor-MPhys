@@ -2,10 +2,12 @@
 import swifttools.ukssdc.query as uq
 import pandas as pd
 import re
+import json
 from pathlib import Path # Used for assigning variables to specific file paths
 
 pickle_folder = Path("pickle_files")
 redshift_file = Path("datasets/redshifts.txt")
+flare_file = Path("datasets/Flare_times_sprs_2.csv")
 output_file = Path("datasets/swift_grb_mappings.csv")
 
 
@@ -23,8 +25,32 @@ def normaliseGRBName(name):
 
     return None
 
+def parseFlareTimes(value):
+    """Convert flare intervals from csv into times"""
+
+    if pd.isna(value) or str(value).strip().lower() in {"", "nan"}: # Ignore rows with na (no flare)
+        return []
+
+    intervals = []
+
+    for interval in str(value).split(","): # Works for if there are multiple intervals using comma separator
+
+        match = re.fullmatch(r"\s*(\d+(?:\.\d+)?)\s*-\s*(\d+(?:\.\d+)?)\s*", interval) # I did not do this myself icl
+
+        if match is None: # If text is uninterprettable
+            raise ValueError(f"Could not interpret flare interval: {interval}")
+
+        start, end = map(float, match.groups())
+
+        if end < start: # If range is formatted wrong
+            raise ValueError(f"Flare interval ends before it starts: {interval}")
+
+        intervals.append([start, end])
+
+    return intervals
+
 def createSwiftGRBMapping():
-    '''Use swifttools query function to catalogue all GRBs and '''
+    '''Use swifttools query function to catalogue all GRBs'''
 
     q = uq.GRBQuery(cat="UK_XRT", silent=False) # retrieve all available Swift GRB catalogue entries, silent=False will show the outputs
     q.maxRows = 2000  # Set before submitting
@@ -62,15 +88,29 @@ def createSwiftGRBMapping():
     redshift_mapping = redshift_mapping[~redshift_mapping["Swift_ID"].isin(pickle_ids)] # Exclude if already in
     redshift_mapping["Has_Pickle"] = False # Set false in this case
 
-    mapping = pd.concat([pickle_mapping, redshift_mapping[["GRB", "Swift_ID", "Has_Redshift_Entry", "Has_Pickle"]]],ignore_index=True) # Combine both 
+    mapping = pd.concat([pickle_mapping, redshift_mapping[["GRB", "Swift_ID", "Has_Redshift_Entry", "Has_Pickle"]]], ignore_index=True)
+
+    mapping["GRB_Key"] = mapping["GRB"].apply(normaliseGRBName) # Add normalised GRB names again for matching the flare table
+
+    flare_table = pd.read_csv(flare_file, dtype="string") # Read flare table
+    flare_table.columns = flare_table.columns.str.strip()
+
+    flare_table["GRB_Key"] = flare_table["GRB"].apply(normaliseGRBName) # Normalise GRB names in flare table (just in case)
+    flare_table["Flare_Ranges_Obs"] = flare_table["Flare times"].apply(parseFlareTimes) # Convert flare times into a list of intervals
+
+    flare_ranges_by_grb = (flare_table.dropna(subset=["GRB_Key"]).groupby("GRB_Key")["Flare_Ranges_Obs"].agg(lambda groups: [interval for group in groups for interval in group])) # Create a dictionary that matches GRB names to flare intervals
+
+    mapping["Flare_Ranges_Obs"] = mapping["GRB_Key"].map(flare_ranges_by_grb) # Match flare intervals to the mapping
+    mapping["Flare_Ranges_Obs"] = mapping["Flare_Ranges_Obs"].apply(lambda ranges: ranges if isinstance(ranges, list) else []) # Replace missing flare entries with empty lists
+    mapping["Flare_Ranges_Obs"] = mapping["Flare_Ranges_Obs"].apply(json.dumps)  # Convert lists into JSON strings for CSV storage
 
     mapping["Has_Redshift_Entry"] = (mapping["Has_Redshift_Entry"].fillna(False).astype(bool)) # Fill na with false
     mapping["Has_Pickle"] = mapping["Has_Pickle"].fillna(False).astype(bool)
     mapping["Pickle_Status"] = mapping["Has_Pickle"].map({True: "Yes", False: "No"})
 
     mapping = mapping.sort_values("Swift_ID") # Sort based on ID
-    mapping = mapping[["GRB", "Swift_ID", "Has_Redshift_Entry", "Has_Pickle", "Pickle_Status"]]
-
+    mapping = mapping[["GRB", "Swift_ID", "Has_Redshift_Entry", "Has_Pickle", "Pickle_Status", "Flare_Ranges_Obs"]]
+    
     mapping.to_csv(output_file, index=False) # Output as a CSV
 
     unmatched = mapping[mapping["GRB"].isna() & mapping["Has_Pickle"]] # Ids with no catalogue match
@@ -80,6 +120,7 @@ def createSwiftGRBMapping():
     print(f"Without pickle: {(~mapping['Has_Pickle']).sum()}")
     print(f"With redshift: {mapping['Has_Redshift_Entry'].sum()}")
     print(f"Pickle IDs without a catalogue match: {len(unmatched)}")
+    print(f"With flare intervals: {(mapping['Flare_Ranges_Obs'] != '[]').sum()}")
 
     return mapping
 

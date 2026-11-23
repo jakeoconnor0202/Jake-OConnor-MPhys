@@ -6,6 +6,7 @@ from astropy.cosmology import FlatLambdaCDM
 import dill
 from pathlib import Path
 from lmfit import Model
+import json
 
 def loadPickleLightCurveData(swift_id):
     '''Load the saved light-curve data for a GRB using its Swift id
@@ -213,6 +214,9 @@ def storePickleCurveData(swift_ID):
                                                                                 curve["Rate"],
                                                                                 curve["RatePos"],
                                                                                 curve["RateNeg"]))
+
+    stored_data = addFlareRanges(stored_data, swift_ID)
+
     return stored_data
 
 def countRateLuminosityConversion(z, gamma, ecf, obs_time, obs_time_errpos, obs_time_errneg, rate, rate_errpos, rate_errneg):
@@ -324,7 +328,7 @@ def luminosityPlot(GRB, stored_data):
     ax.set_xscale("log")
     ax.set_yscale("log")
     ax.set_xlabel("Rest frame time (s)")
-    ax.set_ylabel(r"Luminosity density (erg s$^{-1}$ Hz$^{-1}$)")
+    ax.set_ylabel(r"Luminosity (erg s$^{-1}$ Hz$^{-1}$)")
     ax.set_title(f"{GRB} Swift/XRT Luminosity Light Curve")
     ax.legend()
     ax.grid(True, which="both", alpha=0.2)
@@ -474,7 +478,7 @@ def prepare_fitting(GRB_data, fit_start, fit_sections, exclude_ranges=None):
 
     return times, luminosities, luminosity_errors
 
-def fitLocalDecay(GRB_data, t_break=200, n_points_each_side=5, fit_sections=("WTSLEW", "WT", "PC"), exclude_ranges=None):
+def fitLocalDecay(GRB_data, t_break=200, time_range=0.10, fit_sections=("WTSLEW", "WT", "PC"), exclude_ranges=None):
     """Fit a power law to the n_points closest to t_break.
 
     Parameters
@@ -496,16 +500,15 @@ def fitLocalDecay(GRB_data, t_break=200, n_points_each_side=5, fit_sections=("WT
 
     times, luminosities, luminosity_errors = fitting_data
 
-    before_indices = np.where(times < t_break)[0] # Find measurements before t_break
-    after_indices = np.where(times >= t_break)[0] # Find after
+    time_min = t_break * (1 - time_range) # Define the time range around t_break - minimum time
+    time_max = t_break * (1 + time_range) # Maximum time according to the percentage range
 
-    selected_indices = np.concatenate((before_indices[-n_points_each_side:], after_indices[:n_points_each_side])) # Select closest points on each side
+    selected_indices = np.where((times >= time_min) & (times <= time_max))[0] # Select all measurements within the range
 
-    if len(before_indices) < n_points_each_side:
-        print("warn - fewer than requested points before t_break")
-
-    if len(after_indices) < n_points_each_side:
-        print("warn - fewer than requested points after t_break")
+    if len(selected_indices) < 3:
+        print(f"Warning: only {len(selected_indices)} points within "
+              f"{time_range*100:.1f}% of {t_break} s")
+        return None    
 
     time_fit = times[selected_indices]
     lum_fit = luminosities[selected_indices]
@@ -555,6 +558,7 @@ def fitPost200Decay(GRB_data, t_ref=200, fit_start=200, fit_sections=("WTSLEW", 
     """
 
     fitting_data = prepare_fitting(GRB_data, fit_start=fit_start, fit_sections=fit_sections, exclude_ranges=exclude_ranges)
+    
     if fitting_data is None:
         return None
 
@@ -592,6 +596,32 @@ def fitPost200Decay(GRB_data, t_ref=200, fit_start=200, fit_sections=("WTSLEW", 
     print(result.fit_report())
 
     return result, time_fit, lum_fit
+
+def addFlareRanges(GRB_data, swiftID):
+    """Retrieve obs frame flare intervals and convert them to rest frame times.
+
+    Parameters
+    ----------
+    GRB_data : dict
+        Contains the GRB information
+    swiftID : str
+        Swift identifier for the GRB"""
+    
+    mapping_id = str(swiftID).zfill(8)
+    mapping_row = swift_mapping.loc[mapping_id]
+
+    flare_ranges_obs = json.loads(mapping_row["Flare_Ranges_Obs"]) # Retrieve observed frame flare intervals from the mapping file
+
+    z = GRB_data["redshift"] # Convert observed frame intervals into rest frame intervals
+
+    if z is None:
+        flare_ranges_rest = []    
+    else:
+        flare_ranges_rest = [[start / (1 + z), end / (1 + z)] for start, end in flare_ranges_obs] # Rest frame conversion
+    
+    GRB_data["exclude_ranges"] = {section: flare_ranges_rest for section in GRB_data["luminosity"]} # Store the intervals for each luminosity light-curve section
+
+    return GRB_data
 
 pickle_folder = Path("pickle_files")
 mapping_table = Path("datasets/swift_grb_mappings.csv")

@@ -5,9 +5,16 @@ import pandas as pd
 from astropy.cosmology import FlatLambdaCDM
 import dill
 from pathlib import Path
+from lmfit import Model
 
 def loadPickleLightCurveData(swift_id):
-    '''Load the saved light-curve data for a GRB using its Swift id'''
+    '''Load the saved light-curve data for a GRB using its Swift id
+    
+    Parameters
+    ----------
+    swift_id : str
+        The swift identifier of the GRB to be loaded'''
+    
     swift_id = str(swift_id).zfill(8) # Ensure the id is 8 digits
     file_path = pickle_folder / f"{swift_id}.pkl"
 
@@ -19,13 +26,25 @@ def loadPickleLightCurveData(swift_id):
         return dill.load(f)
 
 def LoadBurstAnalyserData(swift_ID):
-    '''Load the burst analyser data for a chosen GRB'''
+    '''Load the burst analyser data for a chosen GRB
+
+    Parameters
+    ----------
+    swift_id : str
+        The swift identifier of the GRB to be loaded'''
+    
     return udg.getBurstAnalyser(targetID=swift_ID, # Use swift id
                                 returnData=True, # Return retrieved info
                                 saveData=False) # Don't save the data to a file
 
 def loadSpectrumData(swift_ID):
-    '''Load the spectral fit data for a chosen GRB'''
+    '''Load the spectral fit data for a chosen GRB
+
+    Parameters
+    ----------
+    swift_id : str
+        The swift identifier of the GRB to be loaded'''
+    
     swift_ID = str(swift_ID).zfill(8) # Ensure consistent ID format
 
     return udg.getSpectra(targetID=swift_ID, # Use swift id
@@ -34,7 +53,15 @@ def loadSpectrumData(swift_ID):
                           saveImages=False)
 
 def countRatePlot(swift_ID, lc_data):
-    '''Plots all available sections of the count rate against time to create a light curve for a chosen GRB'''
+    '''Plots all available sections of the count rate against time to create a light curve for a chosen GRB
+    
+    Parameters
+    ----------
+    swift_id : str
+        The swift identifier of the GRB to be loaded
+    lc_data : dict
+        Dictionary containing light curve plot points '''
+    
     plt.figure(figsize=(10, 6))
     
     light_curve = ["WTSLEW", "WT", "PC"]
@@ -90,7 +117,12 @@ def countRatePlot(swift_ID, lc_data):
     plt.show()
 
 def getRedshift(GRB_ID):
-    '''Retrieve the redshift of a chosen GRB from the redshift catalogue'''
+    '''Retrieve the redshift of a chosen GRB from the redshift catalogue
+    
+    Parameters
+    ----------
+    GRB_id : str
+        The name of the GRB'''
 
     match = redshift_data[redshift_data["GRB"].str.upper().str.strip() == GRB_ID.upper()]
 
@@ -113,7 +145,11 @@ def extractCurveSection(data, columns):
     return {column: data[column].to_numpy() for column in columns}
 
 def storePickleCurveData(swift_ID):
-    '''Store the available light-curve data from a pickle file.'''
+    '''Store the available light-curve data from a pickle file.
+    Parameters
+    ----------
+    swift_id : str
+        The swift identifier of the GRB to be loaded'''
 
     swift_ID = str(swift_ID).zfill(8)
 
@@ -180,7 +216,29 @@ def storePickleCurveData(swift_ID):
     return stored_data
 
 def countRateLuminosityConversion(z, gamma, ecf, obs_time, obs_time_errpos, obs_time_errneg, rate, rate_errpos, rate_errneg):
-    '''Convert count rate into rest frame luminosity density using fixed ECF and a fixed photon index'''
+    '''Convert count rate into rest frame luminosity density using fixed ECF and a fixed photon index
+    
+    Parameters
+    ----------
+    z : float
+        Redshift of the GRB
+    gamma : float
+        Photon index
+    ecf: float
+        The conversion factor
+    obs_time: list
+        Observed times of measurements
+    obs_time_errpos : list
+        Positive errors of the time measurements
+    obs_time_errneg : list
+        Negative errors of the time measurements
+    rate: list
+        Recorded count rates of the GRB
+    rate_errpos : list
+        Positive errors of the rate measurements
+    rate_errneg : list
+        Negative errors of the rate measurements  
+    '''
 
     if z is None:
         raise ValueError("No redshift available; luminosity conversion cannot be performed")
@@ -224,17 +282,25 @@ def countRateLuminosityConversion(z, gamma, ecf, obs_time, obs_time_errpos, obs_
             "LuminosityNeg": lum_errneg}
 
 def luminosityPlot(GRB, stored_data):
-    '''Plots the luminosity data against rest frame time for a chosen GRB'''
+    '''Plots the luminosity data against rest frame time for a chosen GRB
+    
+    Parameters
+    ----------
+    GRB : str
+        The GRB used in the plot
+    stored_data: dict
+        Dictionary containing all the GRB info'''
 
     z = stored_data["redshift"] # Check if redshift is available, if not, no conversion will have occured
 
     if z is None:
         raise ValueError(f"No redshift available for {GRB}, so luminosity plot cannot be produced.")
 
-    plt.figure(figsize=(10, 6))
+    fig, ax = plt.subplots(figsize=(10, 6))
 
     light_curve = ["WTSLEW", "WT", "PC"]
-    colours = ["#BCDADA", "#498DC4", "#3B27AB"]
+    #colours = ["#BCDADA", "#498DC4", "#3B27AB"]
+    # add to ax.errorbar if needed : color=colours[i],
 
     for i, section in enumerate(light_curve):
 
@@ -250,25 +316,33 @@ def luminosityPlot(GRB, stored_data):
 
         valid = (time_rest > 0) & (luminosity > 0)
 
-        plt.errorbar(time_rest[valid], luminosity[valid],
+        ax.errorbar(time_rest[valid], luminosity[valid],
                      xerr=np.abs(np.vstack((curve_section["TimeRestNeg"][valid], curve_section["TimeRestPos"][valid]))),
                      yerr=np.vstack((lum_errneg[valid], lum_errpos[valid])),
-                     fmt="o", color=colours[i], markersize=3,
-                     capsize=0, label=section)
+                     fmt="o", color='gray', markersize=3, capsize=0)
 
-    plt.xscale("log")
-    plt.yscale("log")
-    plt.xlabel("Rest frame time (s)")
-    plt.ylabel(r"Luminosity density (erg s$^{-1}$ Hz$^{-1}$)")
-    plt.title(f"{GRB} Swift/XRT Luminosity Light Curve")
-    plt.legend()
-    plt.grid(True, which="both", alpha=0.2)
-    plt.tight_layout()
-    #plt.savefig(f"luminosity_plots/{GRB} Swift XRT Luminosity Light Curve.png", dpi=300, bbox_inches="tight")
-    plt.show()
+    ax.set_xscale("log")
+    ax.set_yscale("log")
+    ax.set_xlabel("Rest frame time (s)")
+    ax.set_ylabel(r"Luminosity density (erg s$^{-1}$ Hz$^{-1}$)")
+    ax.set_title(f"{GRB} Swift/XRT Luminosity Light Curve")
+    ax.legend()
+    ax.grid(True, which="both", alpha=0.2)
+    #ax.set_ylim(1e22, 1e35)
+
+    fig.tight_layout()
+
+    return fig, ax
 
 def getSpectrumParameters(swift_ID, GRB_ID):
-    '''Retrieve the ECF and time averaged PC photon index for a chosen GRB'''
+    '''Retrieve the ECF and time averaged PC photon index for a chosen GRB
+    
+    Parameters
+    ----------
+    swift_ID : str
+        The swift identifier of the GRB to be loaded
+    GRB_ID : str
+        The name of the GRB'''
 
     match = ecf_data[ecf_data["GRB"] == GRB_ID] # Find the ECF
 
@@ -301,8 +375,13 @@ def getSpectrumParameters(swift_ID, GRB_ID):
             "GammaNeg": gamma_errneg}
 
 def storeObservedFluxData(swift_ID):
-    """Extract observed flux light curves from pickle file
-    GRBs with or without flux uncertainties are included, and without flux measurements are excluded"""
+    """Extract observed flux light curves from pickle file.
+       GRBs with or without flux uncertainties are included, and without flux measurements are excluded
+       
+    Parameters
+    ----------
+    swift_id : str
+        The swift identifier of the GRB to be loaded'''"""
 
     lc_data = loadPickleLightCurveData(swift_ID)
 
@@ -331,6 +410,199 @@ def storeObservedFluxData(swift_ID):
         "Swift_ID": str(swift_ID).zfill(8),
         "flux_curves": flux_curves
     }
+
+def powerLaw(log_time, logL200, alpha):
+    """Power law expressed in log10 space."""
+    return logL200 - alpha * log_time
+
+def fitLocalDecay(GRB_data, t_break=200, n_points_each_side=5, fit_sections=("WTSLEW", "WT", "PC"), exclude_ranges=None):
+    """Fit a power law to the n_points closest to t_break.
+
+    Parameters
+    ----------
+    stored_data : dict
+        Dictionary containing GRB info
+    t_break : float
+        Reference rest frame time
+    n_points : int
+        Number of neighbouring measurements used in the fitting
+    fit_sections : tuple
+        Light curve sections included
+    exclude_ranges : dict
+        Time intervals that can be ignored
+    """
+
+    if exclude_ranges is None:
+        exclude_ranges = {} # Empty if no ranges are said to be excluded
+
+    times = [] # Empty list to store times
+    luminosities = [] # Empty list to store luminosities
+    luminosity_errors = [] # Will store Luminosity errors
+
+    for section in fit_sections: # Collect the luminosity data for each section specified
+        curve = GRB_data["luminosity"].get(section) # Get the luminosity for the section from the dictionary
+
+        if curve is None: # Ignore if section does not exist/has no data
+            continue
+
+        time = curve["TimeRest"] # Assign variable for the rest time
+        lum = curve["Luminosity"] # Assign variable for the luminosity
+        lum_errpos = curve["LuminosityPos"]
+        lum_errneg = curve["LuminosityNeg"]
+
+        valid = ((time > 0) & (lum > 0) & np.isfinite(time) & np.isfinite(lum) & np.isfinite(lum_errpos) & np.isfinite(lum_errneg)) # Filter for real times and luminosities, that are also positive
+        for lower, upper in exclude_ranges.get(section, []): # Remove any manually identified flare intervals
+            valid &= ~((time >= lower) & (time <= upper)) # Done by adding to the valid mask
+
+        times.extend(time[valid]) # Add the valid times to the time list
+        luminosities.extend(lum[valid]) # Add the valid luminosities too
+
+        luminosity_errors.extend(0.5 * (np.abs(lum_errpos[valid]) + np.abs(lum_errneg[valid]))) # Approximate symmetric uncertainty
+
+    times = np.asarray(times)
+    luminosities = np.asarray(luminosities)
+    luminosity_errors = np.asarray(luminosity_errors)
+
+    if len(times) < 3: # Check that enough measurements are available
+        print("Not enough valid points for fitting.") 
+        return None # If not, no best fit line can be made
+
+    order = np.argsort(times) # Sort the times
+
+    times = times[order]
+    luminosities = luminosities[order]
+    luminosity_errors = luminosity_errors[order]
+
+    before_indices = np.where(times < t_break)[0] # Find measurements before t_break
+    after_indices = np.where(times >= t_break)[0] # Find after
+
+    selected_indices = np.concatenate((before_indices[-n_points_each_side:], after_indices[:n_points_each_side])) # Select closest points on each side
+
+    if len(before_indices) < n_points_each_side:
+        print("warn - fewer than requested points before t_break")
+
+    if len(after_indices) < n_points_each_side:
+        print("warn - fewer than requested points after t_break")
+
+    time_fit = times[selected_indices]
+    lum_fit = luminosities[selected_indices]
+    lum_err_fit = luminosity_errors[selected_indices]
+
+    log_time = np.log10(time_fit / t_break) # Convert time into log space
+    log_lum = np.log10(lum_fit) # Same for the luminosity (loglog plot)
+    sigma_log_lum = lum_err_fit / (lum_fit * np.log(10)) # Convert luminosity uncertainties into log uncertainties
+
+    valid_errors = (np.isfinite(sigma_log_lum) & (sigma_log_lum > 0)) # Check for valid (non-zero/non-negative uncertainties)
+
+    if not np.all(valid_errors):
+        weights = None
+    else:
+        weights = 1 / sigma_log_lum # Apply error weighting
+
+    model = Model(powerLaw) # Create the lmfit model
+    params = model.make_params(logL200=np.median(log_lum), alpha=1.0) # Specify the parameters
+    result = model.fit(log_lum, params, log_time=log_time, weights=weights) # Create fitting
+
+    alpha = result.params["alpha"].value # Find the alpha
+    alpha_error = result.params["alpha"].stderr # And its error
+
+    print(f"Reference time: {t_break} s, number of fitted points: {len(time_fit)}, decay index: {alpha:.4f}")
+    if alpha_error is not None:
+        print(f"Uncertainty: {alpha_error:.4f}") 
+
+    print(result.fit_report())
+
+    return result, time_fit, lum_fit
+
+
+def fitPost200Decay(GRB_data, t_ref=200, fit_start=200, fit_sections=("WTSLEW", "WT", "PC"), exclude_ranges=None):
+    """Fit a power law to all valid luminosity measurements after fit_start (defaults to 200s) in the rest frame.
+
+    Parameters
+    ----------
+    GRB_data : dict
+        Contains the GRB information
+    t_ref : float
+        Reference time which normalises the power law (default is 200s)
+    fit_start : float
+        Earliest rest frame time included, normally 200 seconds, but can be later if a steep decay segment extends too much
+    fit_sections : tuple
+        Lightcurve sections included
+    exclude_ranges : dict
+        Time intervals that are excluded, in rest-frame seconds for each section if needed 
+    """
+
+    if exclude_ranges is None:
+        exclude_ranges = {}
+
+    times = []
+    luminosities = []
+    luminosity_errors = []
+
+    for section in fit_sections: # Collect data from requested lightcurve sections
+
+        curve = GRB_data["luminosity"].get(section)
+
+        if curve is None: # Ignore empty sections
+            continue
+
+        time = curve["TimeRest"]
+        lum = curve["Luminosity"]
+        lum_errpos = curve["LuminosityPos"]
+        lum_errneg = curve["LuminosityNeg"]
+
+        valid = ((time >= fit_start) & (time > 0) & (lum > 0) & np.isfinite(time) & np.isfinite(lum) & np.isfinite(lum_errpos) & np.isfinite(lum_errneg)) # Filter used as before
+
+        for lower, upper in exclude_ranges.get(section, []): # Exclude any manually identified flare intervals
+            valid &= ~((time >= lower) & (time <= upper))
+
+        times.extend(time[valid])
+        luminosities.extend(lum[valid])
+
+        luminosity_errors.extend(0.5 * (np.abs(lum_errpos[valid]) + np.abs(lum_errneg[valid]))) # Approximate asymmetric uncertainties as symmetric
+
+    times = np.asarray(times)
+    luminosities = np.asarray(luminosities)
+    luminosity_errors = np.asarray(luminosity_errors)
+
+    if len(times) < 3: # Check that enough measurements are available
+        print("Not enough valid points for fitting.")
+        return None
+    
+    order = np.argsort(times) # Sort all measurements into chronological order
+
+    time_fit = times[order]
+    lum_fit = luminosities[order]
+    lum_err_fit = luminosity_errors[order]
+
+    log_time = np.log10(time_fit / t_ref) # Convert to log space
+    log_lum = np.log10(lum_fit)
+    sigma_log_lum = (lum_err_fit / (lum_fit * np.log(10))) # Convert luminosity uncertainties into log uncertainties
+
+    valid_errors = (np.isfinite(sigma_log_lum) & (sigma_log_lum > 0))
+
+    if np.all(valid_errors): # Apply error weighting where possible
+        weights = 1 / sigma_log_lum
+    else:
+        weights = None
+
+    model = Model(powerLaw) # Create and fit the power-law model
+
+    params = model.make_params(logL200=np.median(log_lum), alpha=1.0)
+
+    result = model.fit(log_lum, params, log_time=log_time, weights=weights)
+
+    alpha = result.params["alpha"].value
+    alpha_error = result.params["alpha"].stderr
+
+    print(f"Post-{fit_start} s fit: {len(time_fit)} measurements, Decay index: {alpha:.4f}")
+
+    if alpha_error is not None:
+        print(f"Uncertainty: {alpha_error:.4f}")
+
+    print(result.fit_report())
+
+    return result, time_fit, lum_fit
 
 
 pickle_folder = Path("pickle_files")

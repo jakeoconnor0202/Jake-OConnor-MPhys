@@ -415,6 +415,65 @@ def powerLaw(log_time, logL200, alpha):
     """Power law expressed in log10 space."""
     return logL200 - alpha * log_time
 
+def prepare_fitting(GRB_data, fit_start, fit_sections, exclude_ranges=None):
+    """Prepare luminosities and times for lmfit modelling
+
+    Parameters
+    ----------
+    GRB_data : dict
+        Dictionary containing GRB info
+    fit_start : float
+        Time the fitting will start
+    fit_sections : tuple
+        Light curve sections included
+    exclude_ranges : dict
+        Time intervals that can be ignored"""
+    
+    if exclude_ranges is None:
+        exclude_ranges = {}
+
+    times = []
+    luminosities = []
+    luminosity_errors = []
+
+    for section in fit_sections: # Collect data from requested lightcurve sections
+
+        curve = GRB_data["luminosity"].get(section)
+
+        if curve is None: # Ignore empty sections
+            continue
+
+        time = curve["TimeRest"]
+        lum = curve["Luminosity"]
+        lum_errpos = curve["LuminosityPos"]
+        lum_errneg = curve["LuminosityNeg"]
+
+        valid = ((time >= fit_start) & (time > 0) & (lum > 0) & np.isfinite(time) & np.isfinite(lum) & np.isfinite(lum_errpos) & np.isfinite(lum_errneg)) # Filter used as before
+
+        for lower, upper in exclude_ranges.get(section, []): # Exclude any manually identified flare intervals
+            valid &= ~((time >= lower) & (time <= upper))
+
+        times.extend(time[valid])
+        luminosities.extend(lum[valid])
+
+        luminosity_errors.extend(0.5 * (np.abs(lum_errpos[valid]) + np.abs(lum_errneg[valid]))) # Approximate asymmetric uncertainties as symmetric
+
+    times = np.asarray(times)
+    luminosities = np.asarray(luminosities)
+    luminosity_errors = np.asarray(luminosity_errors)
+
+    if len(times) < 3: # Check that enough measurements are available
+        print("Not enough valid points for fitting.")
+        return None
+    
+    order = np.argsort(times)
+
+    times = times[order]
+    luminosities = luminosities[order]
+    luminosity_errors = luminosity_errors[order]
+
+    return times, luminosities, luminosity_errors
+
 def fitLocalDecay(GRB_data, t_break=200, n_points_each_side=5, fit_sections=("WTSLEW", "WT", "PC"), exclude_ranges=None):
     """Fit a power law to the n_points closest to t_break.
 
@@ -429,49 +488,13 @@ def fitLocalDecay(GRB_data, t_break=200, n_points_each_side=5, fit_sections=("WT
     fit_sections : tuple
         Light curve sections included
     exclude_ranges : dict
-        Time intervals that can be ignored
-    """
+        Time intervals that can be ignored"""
+    
+    fitting_data = prepare_fitting(GRB_data, fit_start=0, fit_sections=fit_sections, exclude_ranges=exclude_ranges)
+    if fitting_data is None:
+        return None
 
-    if exclude_ranges is None:
-        exclude_ranges = {} # Empty if no ranges are said to be excluded
-
-    times = [] # Empty list to store times
-    luminosities = [] # Empty list to store luminosities
-    luminosity_errors = [] # Will store Luminosity errors
-
-    for section in fit_sections: # Collect the luminosity data for each section specified
-        curve = GRB_data["luminosity"].get(section) # Get the luminosity for the section from the dictionary
-
-        if curve is None: # Ignore if section does not exist/has no data
-            continue
-
-        time = curve["TimeRest"] # Assign variable for the rest time
-        lum = curve["Luminosity"] # Assign variable for the luminosity
-        lum_errpos = curve["LuminosityPos"]
-        lum_errneg = curve["LuminosityNeg"]
-
-        valid = ((time > 0) & (lum > 0) & np.isfinite(time) & np.isfinite(lum) & np.isfinite(lum_errpos) & np.isfinite(lum_errneg)) # Filter for real times and luminosities, that are also positive
-        for lower, upper in exclude_ranges.get(section, []): # Remove any manually identified flare intervals
-            valid &= ~((time >= lower) & (time <= upper)) # Done by adding to the valid mask
-
-        times.extend(time[valid]) # Add the valid times to the time list
-        luminosities.extend(lum[valid]) # Add the valid luminosities too
-
-        luminosity_errors.extend(0.5 * (np.abs(lum_errpos[valid]) + np.abs(lum_errneg[valid]))) # Approximate symmetric uncertainty
-
-    times = np.asarray(times)
-    luminosities = np.asarray(luminosities)
-    luminosity_errors = np.asarray(luminosity_errors)
-
-    if len(times) < 3: # Check that enough measurements are available
-        print("Not enough valid points for fitting.") 
-        return None # If not, no best fit line can be made
-
-    order = np.argsort(times) # Sort the times
-
-    times = times[order]
-    luminosities = luminosities[order]
-    luminosity_errors = luminosity_errors[order]
+    times, luminosities, luminosity_errors = fitting_data
 
     before_indices = np.where(times < t_break)[0] # Find measurements before t_break
     after_indices = np.where(times >= t_break)[0] # Find after
@@ -514,7 +537,6 @@ def fitLocalDecay(GRB_data, t_break=200, n_points_each_side=5, fit_sections=("WT
 
     return result, time_fit, lum_fit
 
-
 def fitPost200Decay(GRB_data, t_ref=200, fit_start=200, fit_sections=("WTSLEW", "WT", "PC"), exclude_ranges=None):
     """Fit a power law to all valid luminosity measurements after fit_start (defaults to 200s) in the rest frame.
 
@@ -532,48 +554,15 @@ def fitPost200Decay(GRB_data, t_ref=200, fit_start=200, fit_sections=("WTSLEW", 
         Time intervals that are excluded, in rest-frame seconds for each section if needed 
     """
 
-    if exclude_ranges is None:
-        exclude_ranges = {}
-
-    times = []
-    luminosities = []
-    luminosity_errors = []
-
-    for section in fit_sections: # Collect data from requested lightcurve sections
-
-        curve = GRB_data["luminosity"].get(section)
-
-        if curve is None: # Ignore empty sections
-            continue
-
-        time = curve["TimeRest"]
-        lum = curve["Luminosity"]
-        lum_errpos = curve["LuminosityPos"]
-        lum_errneg = curve["LuminosityNeg"]
-
-        valid = ((time >= fit_start) & (time > 0) & (lum > 0) & np.isfinite(time) & np.isfinite(lum) & np.isfinite(lum_errpos) & np.isfinite(lum_errneg)) # Filter used as before
-
-        for lower, upper in exclude_ranges.get(section, []): # Exclude any manually identified flare intervals
-            valid &= ~((time >= lower) & (time <= upper))
-
-        times.extend(time[valid])
-        luminosities.extend(lum[valid])
-
-        luminosity_errors.extend(0.5 * (np.abs(lum_errpos[valid]) + np.abs(lum_errneg[valid]))) # Approximate asymmetric uncertainties as symmetric
-
-    times = np.asarray(times)
-    luminosities = np.asarray(luminosities)
-    luminosity_errors = np.asarray(luminosity_errors)
-
-    if len(times) < 3: # Check that enough measurements are available
-        print("Not enough valid points for fitting.")
+    fitting_data = prepare_fitting(GRB_data, fit_start=fit_start, fit_sections=fit_sections, exclude_ranges=exclude_ranges)
+    if fitting_data is None:
         return None
-    
-    order = np.argsort(times) # Sort all measurements into chronological order
 
-    time_fit = times[order]
-    lum_fit = luminosities[order]
-    lum_err_fit = luminosity_errors[order]
+    times, luminosities, luminosity_errors = fitting_data
+
+    time_fit = times
+    lum_fit = luminosities
+    lum_err_fit = luminosity_errors
 
     log_time = np.log10(time_fit / t_ref) # Convert to log space
     log_lum = np.log10(lum_fit)
@@ -603,7 +592,6 @@ def fitPost200Decay(GRB_data, t_ref=200, fit_start=200, fit_sections=("WTSLEW", 
     print(result.fit_report())
 
     return result, time_fit, lum_fit
-
 
 pickle_folder = Path("pickle_files")
 mapping_table = Path("datasets/swift_grb_mappings.csv")

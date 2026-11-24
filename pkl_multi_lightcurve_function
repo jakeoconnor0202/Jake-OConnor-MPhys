@@ -1,6 +1,7 @@
 import matplotlib.pyplot as plt
 import numpy as np
 from pkl_lightcurve_functions import storePickleCurveData, storeObservedFluxData, swift_mapping
+import pandas as pd
 
 def multipleCountRatePlot(grb_data):
     """
@@ -9,12 +10,16 @@ def multipleCountRatePlot(grb_data):
     print(f"Creating count rate against rest frame time plot for {len(grb_data)} GRBs")
     fig, ax = plt.subplots(figsize=(10, 6))
 
-    colours = {"WTSLEW": "#5D5D5D", "WT": "#363636", "PC": "#1B1B1B", "upper_limit": "#000000"} # Different colours for different decay modes
-
     for burst in grb_data:
         
         GRB = burst["GRB"]
         z = burst["redshift"]
+        steep_decay = burst["steep_decay"]
+
+        if steep_decay:
+            colour = "red"
+        else:
+            colour = "#020202"
 
         if z is None:
             print(f"Skipping GRB {GRB}: no redshift available.")
@@ -42,7 +47,7 @@ def multipleCountRatePlot(grb_data):
             ax.errorbar(time[valid], rate[valid],
                         xerr=np.abs(np.vstack((time_errneg[valid], time_errpos[valid]))),
                         yerr=np.vstack((np.abs(rate_errneg[valid]), rate_errpos[valid])),
-                        fmt='.', color=colours[section], markersize=3, capsize=0, alpha=0.2, label=f"{GRB} ({section})")
+                        fmt='.', color=colour, markersize=3, capsize=0, alpha=0.2, label=f"{GRB} ({section})")
 
         upper = burst["upper_limits"].get("PC") # Plot upper limits if they are present
 
@@ -109,10 +114,31 @@ def multipleLuminosityPlot(grb_data, inc_errors=True):
     fig, ax = plt.subplots(figsize=(10, 6))
     GRB_plot_count = 0
 
+    colours = {"yes": "#E63946", "no": "#202020", "unknown": "#457B9D"}
+    labels = {"yes": "Steep Decay", "no": "No Steep Decay", "unknown": "Unknown"}
+    labelled_categories = set()
+
     for burst in grb_data:
         
         GRB = burst["GRB"]
         z = burst["redshift"]
+        steep_decay = burst["steep_decay"]
+
+        if pd.isna(steep_decay):
+            colour = colours["unknown"]
+            labelled = labels["unknown"]
+        elif steep_decay:
+            colour = colours["yes"]
+            labelled = labels["yes"]
+        else:
+            colour = colours["no"]
+            labelled = labels["no"]
+
+        if labelled in labelled_categories: # Only one legend label
+            legend_label = "_nolegend_"
+        else:
+            legend_label = labelled
+            labelled_categories.add(labelled)
 
         if z is None: # Skip for missing redshift
             #print(f"Skipping GRB {GRB}: no redshift available.")
@@ -148,9 +174,9 @@ def multipleLuminosityPlot(grb_data, inc_errors=True):
             ax.errorbar(time_rest[valid], luminosity[valid],
                         xerr=np.abs(np.vstack((time_errneg[valid], time_errpos[valid]))),
                         yerr=np.abs(np.vstack((lum_errneg[valid], lum_errpos[valid]))),
-                        fmt='-', markersize=3, color="#020202", capsize=0, alpha=0.2, label=GRB)            
+                        fmt='-', markersize=1, color=colour, capsize=0, alpha=0.2, label=legend_label)            
         else:
-            ax.plot(time_rest[valid], luminosity[valid], linestyle='-', linewidth=1.5, color="#020202", alpha=0.4, label=GRB)
+            ax.plot(time_rest[valid], luminosity[valid], linestyle='-', linewidth=1, color=colour, alpha=0.2, label=legend_label)
 
         GRB_plot_count = GRB_plot_count + 1
 
@@ -158,6 +184,7 @@ def multipleLuminosityPlot(grb_data, inc_errors=True):
     ax.set_yscale("log")
     ax.set_xlabel("Rest frame time (s)")
     ax.set_ylabel(r"Luminosity density (erg s$^{-1}$ Hz$^{-1}$)")
+    ax.legend()
     ax.set_title(f"Swift/XRT Luminosity Light Curves for {GRB_plot_count} GRBs")
     plt.tight_layout()
     if inc_errors == True:
@@ -175,13 +202,13 @@ for i in range(len(swift_mapping)):
 
     print(f"Processing {GRB} ({swiftID}): {i+1}/{len(swift_mapping)}")
 
-    data = storeObservedFluxData(swiftID)
-    #data = storePickleCurveData(swiftID)
+    #data = storeObservedFluxData(swiftID)
+    data = storePickleCurveData(swiftID)
 
     if data is not None:
         grb_data.append(data)
 
 print(f"\nSuccessfully loaded data for {len(grb_data)} GRBs. Constructing plot")
 
-#multipleLuminosityPlot(grb_data, inc_errors=False)
-multipleFluxPlot(grb_data, inc_errors=True)
+multipleLuminosityPlot(grb_data, inc_errors=False)
+#multipleFluxPlot(grb_data, inc_errors=True)

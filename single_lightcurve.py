@@ -6,12 +6,14 @@ swift_mapping = swift_mapping[(swift_mapping["Has_Pickle"]) & (swift_mapping["Ha
 
 print(f"{len(swift_mapping)} available GRBs")
 
-#row_number = 910
-#swiftID = swift_mapping.index[row_number]
-#GRB_name = swift_mapping.iloc[row_number]["GRB"]
+#GRB_name = "140605A"
+#swiftID = "00598284"
 
-GRB_name = "140605A"
-swiftID = "00598284"
+
+GRB_name = "060115"
+match = swift_mapping.loc[swift_mapping["GRB"].str.contains(GRB_name, na=False)]
+swiftID = match.index[0]
+#swiftID = "00799669"
 
 print(f"{GRB_name} (ID: {swiftID})")
 
@@ -40,6 +42,7 @@ if GRB_data is not None:
     if local_fit is not None: # Only proceed if a fitting is completed
 
         local_result, local_time_fit, local_lum_fit = local_fit
+
         local_alpha = local_result.params["alpha"].value # Local alpha value
         logL200 = local_result.params["logL200"].value # Extract luminosity at 200 seconds from local fit
         logL200_error = local_result.params["logL200"].stderr
@@ -53,7 +56,7 @@ if GRB_data is not None:
         local_lum_line = 10**local_log_lum
 
         ax.plot(local_time_line, local_lum_line, color="orange", linestyle="-", linewidth=2, zorder=6, label=fr"Local fit ($\alpha={local_alpha:.2f}$)") # Plot the local time 
-        ax.scatter(local_time_fit, local_lum_fit, color="orange", alpha=0.2, marker=".", zorder=5, label="Local fit measurements")
+        ax.scatter(local_time_fit, local_lum_fit, color="black", alpha=0.8, marker=".", zorder=5, label="Fit measurements")
         ax.scatter(200, L200, color="red", marker="x", s=40, zorder=8, label=fr"$L_{{X,200s}}={L200:.4e} \ \mathrm{{erg\,s^{{-1}}\,Hz^{{-1}}}}$")
 
     fit_startpoint = 200
@@ -89,11 +92,11 @@ if GRB_data is not None:
             post_lum_line = 10**post_log_lum # Convert luminosity to logspace
 
             ax.plot(post_time_line, post_lum_line, color="blue", linewidth=2, zorder=7, label=f"Post-200 s fit ($\\alpha={alpha:.2f}$)") # Plotting the post 200s alpha fit
-            ax.scatter(post_time_fit, post_lum_fit, color="blue", alpha=0.2, marker=".", zorder=5, label="Post-200 s fit measurements") # Labelling of points used in fitting
+            ax.scatter(post_time_fit, post_lum_fit, color="black", alpha=0.8, marker=".", zorder=5) # Labelling of points used in fitting
 
         print(f"\nPost-200 s decay index: {alpha:.4f} ± {alpha_error:.4f}")
         print(f"Luminosity at 200s: {L200:.3e} ± {L200_error:.3e} erg/s")
-        print(f"Log Luminosity at 200s: {logL200:.3e} ± {logL200_error:.3e} erg/s")
+        print(f"Log Luminosity at 200s: {logL200:.3e} ± {logL200_error:.3e}")
 
     ax.legend()
     fig.tight_layout()

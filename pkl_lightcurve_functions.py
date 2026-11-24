@@ -172,6 +172,7 @@ def storePickleCurveData(swift_ID):
     stored_data = {"GRB": GRB,     # Create dictionary
                    "swift_id": str(swift_ID).zfill(8), # Ensure 8 digit format
                    "redshift": z,
+                   "steep_decay": swift_mapping.loc[swift_ID, "steep_decay"],
                    "spectrum_parameters": spectrum_parameters,
                    "light_curves": {},
                    "upper_limits": {},
@@ -323,7 +324,7 @@ def luminosityPlot(GRB, stored_data):
         ax.errorbar(time_rest[valid], luminosity[valid],
                      xerr=np.abs(np.vstack((curve_section["TimeRestNeg"][valid], curve_section["TimeRestPos"][valid]))),
                      yerr=np.vstack((lum_errneg[valid], lum_errpos[valid])),
-                     fmt="o", color='gray', markersize=3, capsize=0)
+                     fmt="o", alpha=0.8, color='gray', markersize=3, capsize=0)
 
     ax.set_xscale("log")
     ax.set_yscale("log")
@@ -500,15 +501,21 @@ def fitLocalDecay(GRB_data, t_break=200, time_range=0.10, fit_sections=("WTSLEW"
 
     times, luminosities, luminosity_errors = fitting_data
 
-    time_min = t_break * (1 - time_range) # Define the time range around t_break - minimum time
-    time_max = t_break * (1 + time_range) # Maximum time according to the percentage range
+    time_min = t_break * (1 - time_range)
+    time_max = t_break * (1 + time_range)
 
-    selected_indices = np.where((times >= time_min) & (times <= time_max))[0] # Select all measurements within the range
+    selected_indices = np.where((times >= time_min) & (times <= time_max))[0] # Find data within the range
 
-    if len(selected_indices) < 3:
-        print(f"Warning: only {len(selected_indices)} points within "
-              f"{time_range*100:.1f}% of {t_break} s")
-        return None    
+    time_fit = times[selected_indices]
+    lum_fit = luminosities[selected_indices]
+    lum_err_fit = luminosity_errors[selected_indices]
+
+    before_break = np.sum(time_fit < t_break) # Check there are enough points to perform a fit
+    after_break = np.sum(time_fit >= t_break)
+
+    if len(time_fit) < 3 or before_break < 1 or after_break < 1:
+        print(f"Skipping {GRB_data['GRB']}: insufficient points")
+        return None
 
     time_fit = times[selected_indices]
     lum_fit = luminosities[selected_indices]
@@ -528,6 +535,10 @@ def fitLocalDecay(GRB_data, t_break=200, time_range=0.10, fit_sections=("WTSLEW"
     model = Model(powerLaw) # Create the lmfit model
     params = model.make_params(logL200=np.median(log_lum), alpha=1.0) # Specify the parameters
     result = model.fit(log_lum, params, log_time=log_time, weights=weights) # Create fitting
+
+    if not result.success: # Fail for bad fittings using lmfit's sucess arg
+        print(f"Skipping {GRB_data['GRB']}: fitting unsuccessful")
+        return None
 
     alpha = result.params["alpha"].value # Find the alpha
     alpha_error = result.params["alpha"].stderr # And its error

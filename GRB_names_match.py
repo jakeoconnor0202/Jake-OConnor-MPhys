@@ -9,6 +9,7 @@ pickle_folder = Path("pickle_files")
 redshift_file = Path("datasets/redshifts.txt")
 flare_file = Path("datasets/Flare_times_sprs_2.csv")
 output_file = Path("datasets/swift_grb_mappings.csv")
+steep_file = Path("datasets/steep_decays.csv")
 
 
 def normaliseGRBName(name):
@@ -52,12 +53,16 @@ def parseFlareTimes(value):
 def createSwiftGRBMapping():
     '''Use swifttools query function to catalogue all GRBs'''
 
+    # Query swifttools
+
     q = uq.GRBQuery(cat="UK_XRT", silent=False) # retrieve all available Swift GRB catalogue entries, silent=False will show the outputs
     q.maxRows = 2000  # Set before submitting
     q.addCol("*") # Add column
     q.submit() # Submit query
 
     catalogue = q.results.copy() # Store results of the quer
+
+    # Create mapping table
 
     mapping = catalogue[["name", "targetID"]].copy() # Create a mapping table
     mapping.columns = ["GRB", "Swift_ID"] # Add columns
@@ -71,10 +76,14 @@ def createSwiftGRBMapping():
 
     mapping["GRB_Key"] = mapping["GRB"].apply(normaliseGRBName)
 
+    # Add redshifts
+
     redshifts = pd.read_csv(redshift_file)
     redshift_names = set(redshifts["GRB"].apply(normaliseGRBName).dropna())
 
     mapping["Has_Redshift_Entry"] = mapping["GRB_Key"].isin(redshift_names)
+
+    # Pickle IDs
 
     pickle_ids = {file.stem.zfill(8) for file in pickle_folder.glob("*.pkl")} # Find all pickle IDs
     print(len(pickle_ids))
@@ -92,6 +101,8 @@ def createSwiftGRBMapping():
 
     mapping["GRB_Key"] = mapping["GRB"].apply(normaliseGRBName) # Add normalised GRB names again for matching the flare table
 
+    # Flare times
+
     flare_table = pd.read_csv(flare_file, dtype="string") # Read flare table
     flare_table.columns = flare_table.columns.str.strip()
 
@@ -104,12 +115,28 @@ def createSwiftGRBMapping():
     mapping["Flare_Ranges_Obs"] = mapping["Flare_Ranges_Obs"].apply(lambda ranges: ranges if isinstance(ranges, list) else []) # Replace missing flare entries with empty lists
     mapping["Flare_Ranges_Obs"] = mapping["Flare_Ranges_Obs"].apply(json.dumps)  # Convert lists into JSON strings for CSV storage
 
+    # Steep decays
+
+    steep_table = pd.read_csv(steep_file, dtype="string") # Read the steep decay file
+    steep_table.columns = steep_table.columns.str.strip()
+
+    steep_table["GRB_Key"] = steep_table["GRB"].apply(normaliseGRBName) # Normalise the name of the GRB
+
+    steep_table["steep_decay"] = (steep_table["steep"].str.strip().str.upper().map({"Y": True, "N": False})) # Convert Y and N to true and False
+    
+    steep_decay_by_grb = steep_table.set_index("GRB_Key")["steep_decay"] # Create a dictionary matching GRB names to steep decay
+
+    mapping["steep_decay"] = mapping["GRB_Key"].map(steep_decay_by_grb) # Match the steep decay to the table
+    mapping["steep_decay"] = mapping["steep_decay"].astype("boolean") # Assume any GRBs with no match do not have a steep decay
+
+    # Final corrections
+
     mapping["Has_Redshift_Entry"] = (mapping["Has_Redshift_Entry"].fillna(False).astype(bool)) # Fill na with false
     mapping["Has_Pickle"] = mapping["Has_Pickle"].fillna(False).astype(bool)
     mapping["Pickle_Status"] = mapping["Has_Pickle"].map({True: "Yes", False: "No"})
 
     mapping = mapping.sort_values("Swift_ID") # Sort based on ID
-    mapping = mapping[["GRB", "Swift_ID", "Has_Redshift_Entry", "Has_Pickle", "Pickle_Status", "Flare_Ranges_Obs"]]
+    mapping = mapping[["GRB", "Swift_ID", "Has_Redshift_Entry", "Has_Pickle", "Pickle_Status", "Flare_Ranges_Obs", "steep_decay"]]
     
     mapping.to_csv(output_file, index=False) # Output as a CSV
 
@@ -121,6 +148,7 @@ def createSwiftGRBMapping():
     print(f"With redshift: {mapping['Has_Redshift_Entry'].sum()}")
     print(f"Pickle IDs without a catalogue match: {len(unmatched)}")
     print(f"With flare intervals: {(mapping['Flare_Ranges_Obs'] != '[]').sum()}")
+    print(f"With steep decay: {mapping['steep_decay'].sum()}")
 
     return mapping
 

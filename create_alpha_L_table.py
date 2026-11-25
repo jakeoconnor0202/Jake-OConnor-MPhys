@@ -65,4 +65,4 @@ for swiftID, row in no_steep_decay.iterrows(): # Loop for each GRB with no steep
 
 results_df = pd.DataFrame(results) # Construct the results table
 print(results_df)
-results_df.to_csv("datasets/alpha_luminosity_results.csv", index=False)
+results_df.to_csv("results/alpha_luminosity_results.csv", index=False)

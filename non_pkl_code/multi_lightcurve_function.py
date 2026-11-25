@@ -1,6 +1,6 @@
 import matplotlib.pyplot as plt
 import numpy as np
-from lightcurve_functions import storeCurveData
+from non_pkl_code.lightcurve_functions import storeCurveData
 
 def multipleCountRatePlot(grb_data):
     """

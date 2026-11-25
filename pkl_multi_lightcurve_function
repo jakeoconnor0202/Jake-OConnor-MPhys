@@ -193,6 +193,98 @@ def multipleLuminosityPlot(grb_data, inc_errors=True):
         plt.savefig(f"multi_lightcurve_plots/Luminosity LCs for {GRB_plot_count} GRBs.png", dpi=300, bbox_inches="tight")
     plt.show()
 
+def multipleLuminositySubPlot(grb_data, inc_errors=True):
+    """
+    Plot the Swift/XRT luminosity light curves for multiple GRBs with error bars included
+    """
+    print(f"Creating luminosity againt rest frame time plot")
+    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(16, 7), sharex=True, sharey=True)
+
+    colours = {"yes": "#E63946", "no": "#202020", "unknown": "#457B9D"}
+    GRB_counts = {"yes": 0, "no": 0, "unknown": 0}
+
+    for burst in grb_data:
+
+        GRB = burst["GRB"]
+        z = burst["redshift"]
+        steep_decay = burst["steep_decay"]
+
+        if z is None: # Skip for missing redshift
+            #print(f"Skipping GRB {GRB}: no redshift available.")
+            continue
+
+        if pd.isna(steep_decay):
+            colour = colours["unknown"]
+            ax = ax1
+            category = "unknown"
+        elif steep_decay:
+            colour = colours["yes"]
+            ax = ax1
+            category = "yes"
+        else:
+            colour = colours["no"]
+            ax = ax2
+            category = "no"
+
+        available_curves = [burst["luminosity"].get(section) for section in ["WTSLEW", "WT", "PC"] if burst["luminosity"].get(section) is not None] # Get the available curve sections
+
+        if not available_curves: # Skip for missing data
+            continue
+
+        time_rest = np.concatenate([curve["TimeRest"] for curve in available_curves])
+        luminosity = np.concatenate([curve["Luminosity"] for curve in available_curves])
+        
+        if inc_errors == True:
+            time_errpos = np.concatenate([curve["TimeRestPos"] for curve in available_curves])
+            time_errneg = np.concatenate([curve["TimeRestNeg"] for curve in available_curves])
+            lum_errpos = np.concatenate([curve["LuminosityPos"] for curve in available_curves])
+            lum_errneg = np.concatenate([curve["LuminosityNeg"] for curve in available_curves])
+
+        order = np.argsort(time_rest) # Sort all values
+        time_rest = time_rest[order]
+        luminosity = luminosity[order]
+
+        if inc_errors == True:
+            time_errpos = time_errpos[order]
+            time_errneg = time_errneg[order]
+            lum_errpos = lum_errpos[order]
+            lum_errneg = lum_errneg[order]
+
+        valid = ((time_rest > 0) & (luminosity > 0) & np.isfinite(time_rest) & np.isfinite(luminosity)) # Check for invalid times and luminosities
+
+        if inc_errors == True:
+            ax.errorbar(time_rest[valid], luminosity[valid],
+                        xerr=np.abs(np.vstack((time_errneg[valid], time_errpos[valid]))),
+                        yerr=np.abs(np.vstack((lum_errneg[valid], lum_errpos[valid]))),
+                        fmt='-', markersize=1, color=colour, capsize=0, alpha=0.4)            
+        else:
+            ax.plot(time_rest[valid], luminosity[valid], linestyle='-', linewidth=1, color=colour, alpha=0.4)
+
+        GRB_counts[category] += 1
+
+    for ax in [ax1, ax2]:
+        ax.set_xscale("log")
+        ax.set_yscale("log")
+        ax.set_xlabel("Rest frame time (s)")
+        ax.grid(True, which="both", alpha=0.15)
+
+    #ax.legend()
+
+    ax1.set_ylabel(r"Luminosity density (erg s$^{-1}$ Hz$^{-1}$)")
+
+    ax1.set_title(f"Steep decay ({GRB_counts['yes']} GRBs)")
+    ax2.set_title(f"No steep decay ({GRB_counts['no']} GRBs)")
+
+    fig.suptitle("Swift/XRT Luminosity Light Curves")
+    plt.tight_layout()
+
+    if inc_errors:
+        plt.savefig("multi_lightcurve_plots/Luminosity LCs - Classification comparison (with errors).png", dpi=300, bbox_inches="tight")
+    else:
+        plt.savefig("multi_lightcurve_plots/Luminosity LCs - Classification comparison.png", dpi=300, bbox_inches="tight")
+
+    plt.show()
+
 grb_data = []  # Store the data for each GRB
 
 for i in range(len(swift_mapping)):
@@ -210,5 +302,6 @@ for i in range(len(swift_mapping)):
 
 print(f"\nSuccessfully loaded data for {len(grb_data)} GRBs. Constructing plot")
 
-multipleLuminosityPlot(grb_data, inc_errors=False)
+#multipleLuminosityPlot(grb_data, inc_errors=False)
+multipleLuminositySubPlot(grb_data, inc_errors=False)
 #multipleFluxPlot(grb_data, inc_errors=True)

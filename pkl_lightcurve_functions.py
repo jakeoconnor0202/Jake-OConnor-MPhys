@@ -595,6 +595,10 @@ def fitPost200Decay(GRB_data, t_ref=200, fit_start=200, fit_sections=("WTSLEW", 
     params = model.make_params(logL200=np.median(log_lum), alpha=1.0)
 
     result = model.fit(log_lum, params, log_time=log_time, weights=weights)
+    
+    if not result.success:
+        print(f"Skipping {GRB_data['GRB']}: fitting unsuccessful")
+        return None
 
     alpha = result.params["alpha"].value
     alpha_error = result.params["alpha"].stderr

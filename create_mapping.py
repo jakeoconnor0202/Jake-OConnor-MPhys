@@ -10,7 +10,7 @@ redshift_file = Path("datasets/redshifts.txt")
 flare_file = Path("datasets/Flare_times_sprs_2.csv")
 output_file = Path("datasets/swift_grb_mappings.csv")
 steep_file = Path("datasets/steep_decays.csv")
-
+steep_end_file = Path("datasets/end_times_of_steep_decays.pkl")
 
 def normaliseGRBName(name):
     '''Convert catalogue and redshift names to a common form'''
@@ -129,6 +129,12 @@ def createSwiftGRBMapping():
     mapping["steep_decay"] = mapping["GRB_Key"].map(steep_decay_by_grb) # Match the steep decay to the table
     mapping["steep_decay"] = mapping["steep_decay"].astype("boolean") # Assume any GRBs with no match do not have a steep decay
 
+    # Steep decay end times
+
+    steep_end_times = pd.read_pickle(steep_end_file)
+
+    mapping["Steep_Decay_End_Time"] = mapping["GRB_Key"].map(steep_end_times)
+
     # Final corrections
 
     mapping["Has_Redshift_Entry"] = (mapping["Has_Redshift_Entry"].fillna(False).astype(bool)) # Fill na with false
@@ -136,7 +142,7 @@ def createSwiftGRBMapping():
     mapping["Pickle_Status"] = mapping["Has_Pickle"].map({True: "Yes", False: "No"})
 
     mapping = mapping.sort_values("Swift_ID") # Sort based on ID
-    mapping = mapping[["GRB", "Swift_ID", "Has_Redshift_Entry", "Has_Pickle", "Pickle_Status", "Flare_Ranges_Obs", "steep_decay"]]
+    mapping = mapping[["GRB", "Swift_ID", "Has_Redshift_Entry", "Has_Pickle", "Pickle_Status", "Flare_Ranges_Obs", "steep_decay", "Steep_Decay_End_Time"]]
     
     mapping.to_csv(output_file, index=False) # Output as a CSV
 

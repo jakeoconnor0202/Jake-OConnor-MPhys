@@ -4,11 +4,12 @@ from pkl_lightcurve_functions import (swift_mapping, storePickleCurveData, fitPo
 
 results = []
 
-no_steep_decay = swift_mapping[swift_mapping["steep_decay"].eq(False)]
+no_steep_decay = swift_mapping[swift_mapping["steep_decay"].isin([True, False])]
 print(f"Attempting Fitting {len(no_steep_decay)} GRBs")
-progress = 1
+progress = 0
 
 for swiftID, row in no_steep_decay.iterrows(): # Loop for each GRB with no steep decay
+    progress += 1 # Update progress tracker
 
     GRB = row["GRB"]
 
@@ -50,18 +51,14 @@ for swiftID, row in no_steep_decay.iterrows(): # Loop for each GRB with no steep
     else:
         L200_error = np.nan
 
-    results.append({
-        "GRB": GRB,
-        "Swift_ID": swiftID,
-        "alpha": alpha,
-        "alpha_error": alpha_error,
-        "L200": L200,
-        "L200_error": L200_error,
-        "logL200": logL200,
-        "logL200_error": logL200_error
-    })
-
-    progress += 1 # Update progress tracker
+    results.append({"GRB": GRB,
+                    "Swift_ID": swiftID,
+                    "alpha": alpha,
+                    "alpha_error": alpha_error,
+                    "L200": L200,
+                    "L200_error": L200_error,
+                    "logL200": logL200,
+                    "logL200_error": logL200_error})
 
 results_df = pd.DataFrame(results) # Construct the results table
 print(results_df)

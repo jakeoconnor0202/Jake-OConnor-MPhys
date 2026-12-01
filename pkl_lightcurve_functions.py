@@ -173,6 +173,7 @@ def storePickleCurveData(swift_ID):
                    "swift_id": str(swift_ID).zfill(8), # Ensure 8 digit format
                    "redshift": z,
                    "steep_decay": swift_mapping.loc[swift_ID, "steep_decay"],
+                   "steep_decay_end_time": swift_mapping.loc[swift_ID, "Steep_Decay_End_Time"],
                    "spectrum_parameters": spectrum_parameters,
                    "light_curves": {},
                    "upper_limits": {},
@@ -480,7 +481,7 @@ def prepare_fitting(GRB_data, fit_start, fit_sections, exclude_ranges=None):
     return times, luminosities, luminosity_errors
 
 def fitLocalDecay(GRB_data, t_break=200, time_range=0.10, fit_sections=("WTSLEW", "WT", "PC"), exclude_ranges=None):
-    """Fit a power law to the n_points closest to t_break.
+    """Fit a power law to the n_points closest to t_break and within a chosen interval (if a steep decay is present for example)
 
     Parameters
     ----------
@@ -504,22 +505,23 @@ def fitLocalDecay(GRB_data, t_break=200, time_range=0.10, fit_sections=("WTSLEW"
     time_min = t_break * (1 - time_range)
     time_max = t_break * (1 + time_range)
 
-    selected_indices = np.where((times >= time_min) & (times <= time_max))[0] # Find data within the range
+    steep_end_time = GRB_data.get("steep_decay_end_time", np.nan) # Get the steep decay end time
+
+    if pd.notna(steep_end_time): # If an end time exists, it is used as the lower fitting boundary
+        time_min = max(time_min, steep_end_time)
+
+    selected_indices = np.where((times >= time_min) & (times <= time_max))[0] # Select the measurements in the interval
 
     time_fit = times[selected_indices]
     lum_fit = luminosities[selected_indices]
     lum_err_fit = luminosity_errors[selected_indices]
 
-    before_break = np.sum(time_fit < t_break) # Check there are enough points to perform a fit
+    before_break = np.sum(time_fit < t_break) # Check there are enough points to perform a fit before and after 200s
     after_break = np.sum(time_fit >= t_break)
 
     if len(time_fit) < 3 or before_break < 1 or after_break < 1:
         print(f"Skipping {GRB_data['GRB']}: insufficient points")
         return None
-
-    time_fit = times[selected_indices]
-    lum_fit = luminosities[selected_indices]
-    lum_err_fit = luminosity_errors[selected_indices]
 
     log_time = np.log10(time_fit / t_break) # Convert time into log space
     log_lum = np.log10(lum_fit) # Same for the luminosity (loglog plot)
@@ -654,3 +656,7 @@ ecf_data = pd.read_csv("datasets/ECF_values_sprs.csv", dtype={"GRB": str})
 ecf_data["GRB"] = (ecf_data["GRB"].str.strip().str.upper().str.replace("GRB", "", regex=False)) # Ensure consistent formatting
 
 print(f"{len(swift_mapping)} available GRBs")
+
+under_200 = swift_mapping["Steep_Decay_End_Time"] < 200
+
+print(f"Steep decay ending before200 s: {under_200.sum()}")

@@ -1,4 +1,4 @@
-
+import html
 import swifttools.ukssdc.query as uq
 import pandas as pd
 import re
@@ -11,6 +11,25 @@ flare_file = Path("datasets/Flare_times_sprs_2.csv")
 output_file = Path("datasets/swift_grb_mappings.csv")
 steep_file = Path("datasets/steep_decays.csv")
 steep_end_file = Path("datasets/end_times_of_steep_decays.pkl")
+catalogue_file = Path("datasets/GRB_catalogue.txt")
+
+def fixCatalogueNumber(value):
+    '''Apply corrections to a chosen value in the GRB catalogue'''
+    if pd.isna(value):
+        return float("nan")
+
+    value = html.unescape(str(value)).strip()
+
+    if value.upper() in {"", "N/A", "NA", "TBD"}:
+        return float("nan")
+
+    match = re.fullmatch(r"([+-]?(?:\d+(?:\.\d*)?|\.\d+))\s*[×x]\s*10\s*<sup>\s*([+-]?\d+)\s*</sup>", value) # did not write this myself 
+
+    if match:
+        number, exponent = match.groups()
+        return float(number) * 10**int(exponent)
+
+    return pd.to_numeric(value, errors="coerce")
 
 def normaliseGRBName(name):
     '''Convert catalogue and redshift names to a common form'''
@@ -135,6 +154,34 @@ def createSwiftGRBMapping():
 
     mapping["Steep_Decay_End_Time"] = mapping["GRB_Key"].map(steep_end_times)
 
+    # GRB catalogue light curve parameters
+
+    xrt_catalogue = pd.read_csv(catalogue_file, sep="|", dtype="string")
+    xrt_catalogue.columns = xrt_catalogue.columns.str.strip()
+    print("\nCatalogue columns:")
+    print(xrt_catalogue.columns.tolist())
+
+    xrt_catalogue["GRB_Key"] = (xrt_catalogue["GRB"].apply(normaliseGRBName))
+
+    alpha_list = [f"alpha_{i}" for i in range(1, 7)] # Get the alpha coloumns for all breaks
+    alpha_errors_list = [f"D_alpha_{i}" for i in range(1, 7)] # Get error in alpha columns too
+    break_list = [f"break_{i}" for i in range(1, 6)] # Get the break times
+    break_errors_list = [f"D_break_{i}" for i in range(1, 6)] # Break time errors
+
+    for column_list in [alpha_list, alpha_errors_list, break_list, break_errors_list]:
+        for column in column_list:
+            xrt_catalogue[column] = xrt_catalogue[column].map(fixCatalogueNumber)
+
+    catalogue_lookup = (xrt_catalogue.dropna(subset=["GRB_Key"]).drop_duplicates(subset="GRB_Key").set_index("GRB_Key"))
+
+    catalogue_lookup["alpha_list"] = catalogue_lookup[alpha_list].values.tolist()
+    catalogue_lookup["alpha_errors_list"] = catalogue_lookup[alpha_errors_list].values.tolist()
+    catalogue_lookup["break_list"] = catalogue_lookup[break_list].values.tolist()
+    catalogue_lookup["break_errors_list"] = catalogue_lookup[break_errors_list].values.tolist()
+
+    for column in ["alpha_list", "alpha_errors_list", "break_list", "break_errors_list"]:
+        mapping[column] = mapping["GRB_Key"].map(catalogue_lookup[column])
+
     # Final corrections
 
     mapping["Has_Redshift_Entry"] = (mapping["Has_Redshift_Entry"].fillna(False).astype(bool)) # Fill na with false
@@ -142,7 +189,7 @@ def createSwiftGRBMapping():
     mapping["Pickle_Status"] = mapping["Has_Pickle"].map({True: "Yes", False: "No"})
 
     mapping = mapping.sort_values("Swift_ID") # Sort based on ID
-    mapping = mapping[["GRB", "Swift_ID", "Has_Redshift_Entry", "Has_Pickle", "Pickle_Status", "Flare_Ranges_Obs", "steep_decay", "Steep_Decay_End_Time"]]
+    mapping = mapping[["GRB", "Swift_ID", "Has_Redshift_Entry", "Has_Pickle", "Pickle_Status", "Flare_Ranges_Obs", "steep_decay", "Steep_Decay_End_Time", "alpha_list", "alpha_errors_list", "break_list", "break_errors_list"]]
     
     mapping.to_csv(output_file, index=False) # Output as a CSV
 

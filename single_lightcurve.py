@@ -9,8 +9,7 @@ print(f"{len(swift_mapping)} available GRBs")
 #GRB_name = "140605A"
 #swiftID = "00598284"
 
-
-GRB_name = "060115"
+GRB_name = "140506A"
 match = swift_mapping.loc[swift_mapping["GRB"].str.contains(GRB_name, na=False)]
 swiftID = match.index[0]
 #swiftID = "00799669"

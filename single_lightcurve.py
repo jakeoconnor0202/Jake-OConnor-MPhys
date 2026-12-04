@@ -1,6 +1,6 @@
 import matplotlib.pyplot as plt
 import numpy as np
-from pkl_lightcurve_functions import storePickleCurveData, countRatePlot, luminosityPlot, swift_mapping, fitLocalDecay, fitPost200Decay
+from pkl_lightcurve_functions import storePickleCurveData, countRatePlot, luminosityPlot, swift_mapping, fitCatalogueSection, fitPost200Decay, plotCatalogueDecay
 
 swift_mapping = swift_mapping[(swift_mapping["Has_Pickle"]) & (swift_mapping["Has_Redshift_Entry"])].copy() # Only keep entries with pickle files and a redshift
 
@@ -9,10 +9,11 @@ print(f"{len(swift_mapping)} available GRBs")
 #GRB_name = "140605A"
 #swiftID = "00598284"
 
-GRB_name = "140506A"
+GRB_name = "171222A"
 match = swift_mapping.loc[swift_mapping["GRB"].str.contains(GRB_name, na=False)]
 swiftID = match.index[0]
 #swiftID = "00799669"
+mapping_row = swift_mapping.loc[swiftID]
 
 print(f"{GRB_name} (ID: {swiftID})")
 
@@ -36,28 +37,35 @@ if GRB_data is not None:
     
     fig, ax = luminosityPlot(GRB_data["GRB"], GRB_data) # Call luminosity plot function (now returns values not create just yet)
 
-    local_fit = fitLocalDecay(GRB_data, t_break=200, time_range=1.25, exclude_ranges=GRB_data["exclude_ranges"])
+    catalogue_fit = fitCatalogueSection(GRB_data, mapping_row)
 
-    if local_fit is not None: # Only proceed if a fitting is completed
+    if catalogue_fit is not None: # Only works if a fitting is applied
 
-        local_result, local_time_fit, local_lum_fit = local_fit
+        logL200, local_alpha, local_time_fit, local_lum_fit = catalogue_fit # Assign variables to the returned data
 
-        local_alpha = local_result.params["alpha"].value # Local alpha value
-        logL200 = local_result.params["logL200"].value # Extract luminosity at 200 seconds from local fit
-        logL200_error = local_result.params["logL200"].stderr
+        L200 = 10**logL200 # Calculate L200 from the log
 
-        L200 = 10**logL200 # Convert from log luminosity to linear luminosity
-        L200_error = L200 * np.log(10) * logL200_error # Propagate uncertainty into linear luminosity
+        print(f"Catalogue alpha: {local_alpha:.4f}")
+        print(f"Luminosity at 200 s: {L200:.3e} erg /s")
+        print(f"Log luminosity at 200 s: {logL200:.4f}")
 
-        local_time_line = np.logspace(np.log10(local_time_fit.min()), np.log10(local_time_fit.max()), 100) # Generate a line across the local fitting region
-        local_log_time = np.log10(local_time_line / 200)
-        local_log_lum = local_result.eval(log_time=local_log_time)
-        local_lum_line = 10**local_log_lum
+        all_plot_times = []
 
-        ax.plot(local_time_line, local_lum_line, color="orange", linestyle="-", linewidth=2, zorder=6, label=fr"Local fit ($\alpha={local_alpha:.2f}$)") # Plot the local time 
-        ax.scatter(local_time_fit, local_lum_fit, color="black", alpha=0.8, marker=".", zorder=5, label="Fit measurements")
-        ax.scatter(200, L200, color="red", marker="x", s=40, zorder=8, label=fr"$L_{{X,200s}}={L200:.4e} \ \mathrm{{erg\,s^{{-1}}\,Hz^{{-1}}}}$")
+        for section, curve in GRB_data["luminosity"].items(): # Loop through the light curve sections
+            if curve is None:
+                continue
 
+            time = curve["TimeRest"]
+            valid = (time > 0) & np.isfinite(time) # Apply validity mask
+            all_plot_times.extend(time[valid])
+
+        all_plot_times = np.asarray(all_plot_times)
+
+        if len(all_plot_times):
+            plotCatalogueDecay(ax, GRB_data, mapping_row, logL200, all_plot_times.min(), all_plot_times.max()) # Plot the catalogue model using the new normalisation
+
+        ax.scatter(200, L200, color="red", marker="x", s=40, label=fr"$L_{{X,200s}}={L200:.4e}$") # Plot the L200 value calculated by integrating the power law for the relavent section   
+        
     fit_startpoint = 200
     post_fit = fitPost200Decay(GRB_data, t_ref=200, fit_start=fit_startpoint, fit_sections=("WTSLEW", "PC"), exclude_ranges=GRB_data["exclude_ranges"]) # Fit all data after 200 s
 
@@ -94,8 +102,8 @@ if GRB_data is not None:
             ax.scatter(post_time_fit, post_lum_fit, color="black", alpha=0.8, marker=".", zorder=5) # Labelling of points used in fitting
 
         print(f"\nPost-200 s decay index: {alpha:.4f} ± {alpha_error:.4f}")
-        print(f"Luminosity at 200s: {L200:.3e} ± {L200_error:.3e} erg/s")
-        print(f"Log Luminosity at 200s: {logL200:.3e} ± {logL200_error:.3e}")
+        print(f"Luminosity at 200s: {L200:.3e}")# ± {L200_error:.3e} erg/s")
+        print(f"Log Luminosity at 200s: {logL200:.3e}")# ± {logL200_error:.3e}")
 
     ax.legend()
     fig.tight_layout()

@@ -7,9 +7,11 @@ import dill
 from pathlib import Path
 from lmfit import Model
 import json
+import re
+import ast
 
 def loadPickleLightCurveData(swift_id):
-    '''Load the saved light-curve data for a GRB using its Swift id
+    '''Load the saved lightcurve data for a GRB using its Swift id
     
     Parameters
     ----------
@@ -480,79 +482,163 @@ def prepare_fitting(GRB_data, fit_start, fit_sections, exclude_ranges=None):
 
     return times, luminosities, luminosity_errors
 
-def fitLocalDecay(GRB_data, t_break=200, time_range=0.10, fit_sections=("WTSLEW", "WT", "PC"), exclude_ranges=None):
-    """Fit a power law to the n_points closest to t_break and within a chosen interval (if a steep decay is present for example)
-
-    Parameters
-    ----------
-    stored_data : dict
-        Dictionary containing GRB info
-    t_break : float
-        Reference rest frame time
-    n_points : int
-        Number of neighbouring measurements used in the fitting
-    fit_sections : tuple
-        Light curve sections included
-    exclude_ranges : dict
-        Time intervals that can be ignored"""
+def fitCatalogueSection(GRB_data, mapping_row):
+    '''Find L200 using the section of the local fitting
     
-    fitting_data = prepare_fitting(GRB_data, fit_start=0, fit_sections=fit_sections, exclude_ranges=exclude_ranges)
-    if fitting_data is None:
+    Parameters
+        ----------
+        GRB_data : dict
+            Dictionary containing GRB info
+        mapping_row : int
+            Row of the GRB from the mapping file
+    '''
+
+    def fixList(value): # Read the catalogue lists
+        if pd.isna(value):
+            return []
+        
+        value = re.sub(r"\bnan\b", "None", str(value)) # Convert the CSV string representation back into a Python list
+        return ast.literal_eval(value)
+    
+    alphas = fixList(mapping_row["alpha_list"])
+    breaks_obs = fixList(mapping_row["break_list"])
+
+    alphas = np.array([np.nan if x is None else x for x in alphas], dtype=float)
+    breaks_obs = np.array([np.nan if x is None else x for x in breaks_obs], dtype=float)
+
+    alphas = alphas[np.isfinite(alphas)] # Keep valid alpha values
+    breaks_obs = breaks_obs[np.isfinite(breaks_obs)] # Keep valid break values
+
+    z = GRB_data["redshift"]
+    breaks_rest = breaks_obs / (1 + z) # Convert observed frame breaks into restframe seconds
+
+    section_index = np.sum(breaks_rest < 200) # Find which section contains 200 seconds so it is used for L200 finding
+
+    if section_index >= len(alphas): # Catch if no section contains a corresponding alpha
+        print("No catalogue alpha available for the section containing 200 s")
         return None
 
-    times, luminosities, luminosity_errors = fitting_data
+    alpha = alphas[section_index]
 
-    time_min = t_break * (1 - time_range)
-    time_max = t_break * (1 + time_range)
+    fitting_times = []
+    fitting_luminosities = []
 
-    steep_end_time = GRB_data.get("steep_decay_end_time", np.nan) # Get the steep decay end time
+    for section, curve in GRB_data["luminosity"].items(): # Get luminosity data from the relevant section
 
-    if pd.notna(steep_end_time): # If an end time exists, it is used as the lower fitting boundary
-        time_min = max(time_min, steep_end_time)
+        if curve is None:
+            continue
 
-    selected_indices = np.where((times >= time_min) & (times <= time_max))[0] # Select the measurements in the interval
+        time = curve["TimeRest"]
+        luminosity = curve["Luminosity"]
 
-    time_fit = times[selected_indices]
-    lum_fit = luminosities[selected_indices]
-    lum_err_fit = luminosity_errors[selected_indices]
+        lower_bound = breaks_rest[section_index - 1] if section_index > 0 else 0 # Select measurements within the catalogue segment
+        upper_bound = breaks_rest[section_index] if section_index < len(breaks_rest) else np.inf
 
-    before_break = np.sum(time_fit < t_break) # Check there are enough points to perform a fit before and after 200s
-    after_break = np.sum(time_fit >= t_break)
+        valid = ((time >= lower_bound) & (time < upper_bound) & (time > 0) & np.isfinite(time) & np.isfinite(luminosity) & (luminosity > 0))
 
-    if len(time_fit) < 3 or before_break < 1 or after_break < 1:
-        print(f"Skipping {GRB_data['GRB']}: insufficient points")
+        exclude_ranges = GRB_data["exclude_ranges"].get(section, []) # Exclude measurements within flare intervals
+
+        for flare_start, flare_end in exclude_ranges:
+            valid &= ~((time >= flare_start) & (time <= flare_end)) # Apply the full valid mask
+
+        fitting_times.extend(time[valid])
+        fitting_luminosities.extend(luminosity[valid])
+
+    fitting_times = np.asarray(fitting_times)
+    fitting_luminosities = np.asarray(fitting_luminosities)
+
+    if len(fitting_times) < 2: # Catch for if the normalisation cannot be calculated due to a lack of points
+        print("Not enough measurements in the catalogue section containing 200s to calculate normalisation")
         return None
+    
+    logL200_values = (np.log10(fitting_luminosities) + alpha * np.log10(fitting_times / 200)) # Calculate the normalisation (logL200) for each selected measurement
 
-    log_time = np.log10(time_fit / t_break) # Convert time into log space
-    log_lum = np.log10(lum_fit) # Same for the luminosity (loglog plot)
-    sigma_log_lum = lum_err_fit / (lum_fit * np.log(10)) # Convert luminosity uncertainties into log uncertainties
+    logL200 = np.mean(logL200_values) # Fit the normalisation as the mean of measurements in the fitting range
 
-    valid_errors = (np.isfinite(sigma_log_lum) & (sigma_log_lum > 0)) # Check for valid (non-zero/non-negative uncertainties)
+    return logL200, alpha, fitting_times, fitting_luminosities
 
-    if not np.all(valid_errors):
-        weights = None
-    else:
-        weights = 1 / sigma_log_lum # Apply error weighting
+def plotCatalogueDecay(ax, GRB_data, mapping_row, logL200, t_min, t_max):
+    """Plot the Swift catalogue broken power-law model on a luminosity light curve.
+    
+    Parameters
+            ----------
+            ax : dict
+                Axis for the plot (matplotlib)
+            GRB_data : dict
+                Dictionary containing GRB info
+            mapping_row : int
+                Row of the GRB from the mapping file
+            logL200 : int
+                Value from the normalisation of the broken power law fitting
+            t_min : int
+                First value of time for the broken power law
+            t_min : int
+                Final value of time for when the broken power law should end
+        """
 
-    model = Model(powerLaw) # Create the lmfit model
-    params = model.make_params(logL200=np.median(log_lum), alpha=1.0) # Specify the parameters
-    result = model.fit(log_lum, params, log_time=log_time, weights=weights) # Create fitting
+    def fixList(value): # Read the catalogue lists
+        if pd.isna(value):
+            return []
+        
+        value = re.sub(r"\bnan\b", "None", str(value)) # Convert the CSV string representation back into a Python list
+        return ast.literal_eval(value)
 
-    if not result.success: # Fail for bad fittings using lmfit's sucess arg
-        print(f"Skipping {GRB_data['GRB']}: fitting unsuccessful")
-        return None
+    alphas = fixList(mapping_row["alpha_list"])
+    breaks_obs = fixList(mapping_row["break_list"])
 
-    alpha = result.params["alpha"].value # Find the alpha
-    alpha_error = result.params["alpha"].stderr # And its error
+    alphas = np.array([np.nan if x is None else x for x in alphas], dtype=float) # Convert alpha list into an array
+    breaks_obs = np.array([np.nan if x is None else x for x in breaks_obs], dtype=float) # Convert break list into an array
 
-    print(f"Reference time: {t_break} s, number of fitted points: {len(time_fit)}, decay index: {alpha:.4f}")
-    if alpha_error is not None:
-        print(f"Uncertainty: {alpha_error:.4f}") 
+    valid_alphas = np.isfinite(alphas) # Remove missing alphas from the lists
+    alphas = alphas[valid_alphas]
 
-    print(result.fit_report())
+    valid_breaks = np.isfinite(breaks_obs) & (breaks_obs > 0) # Remove missing and negative values from break list
+    breaks_obs = breaks_obs[valid_breaks]
 
-    return result, time_fit, lum_fit
+    z = GRB_data["redshift"] # Convert observed frame break times into rest frame times
+    breaks_rest = breaks_obs / (1 + z)
 
+    if len(alphas) == 0:
+        print("No catalogue decay indices available")
+        return
+
+    if len(breaks_rest) != len(alphas) - 1:
+        print("Breaks does not match the number of decay indices")
+        return
+
+    def modelLogLuminosity(time): 
+        '''Integrate the power law relative to the luminosity at 200 s'''
+        lower = min(time, 200)
+        upper = max(time, 200)
+
+        boundaries = [lower]
+        boundaries.extend(breaks_rest[(breaks_rest > lower) & (breaks_rest < upper)])
+        boundaries.append(upper)
+
+        log_change = 0
+
+        for start, end in zip(boundaries[:-1], boundaries[1:]):
+            midpoint = np.sqrt(start * end)
+            alpha_index = np.searchsorted(breaks_rest, midpoint)
+            alpha = alphas[alpha_index]
+
+            log_change += alpha * np.log10(end / start)
+
+        if time < 200:
+            log_change = -log_change
+
+        return logL200 - log_change
+
+    plot_breaks = breaks_rest[(breaks_rest > t_min) & (breaks_rest < t_max)] # Split the plotted line at each break
+    boundaries = np.concatenate(([t_min], plot_breaks, [t_max]))
+
+    for i, (start, end) in enumerate(zip(boundaries[:-1], boundaries[1:])):
+        time_line = np.logspace(np.log10(start), np.log10(end), 100)
+
+        luminosity_line = 10 ** np.array([modelLogLuminosity(time) for time in time_line])
+
+        ax.plot(time_line, luminosity_line, color="orange", linewidth=2, linestyle="-", zorder=7, label="Swift catalogue broken power law" if i == 0 else None)
+    
 def fitPost200Decay(GRB_data, t_ref=200, fit_start=200, fit_sections=("WTSLEW", "WT", "PC"), exclude_ranges=None):
     """Fit a power law to all valid luminosity measurements after fit_start (defaults to 200s) in the rest frame.
 

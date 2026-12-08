@@ -1,19 +1,25 @@
 import numpy as np
 import pandas as pd
-from pkl_lightcurve_functions import (swift_mapping, storePickleCurveData, fitPost200Decay, fitLocalDecay)
+from pkl_lightcurve_functions import (swift_mapping, storePickleCurveData, fitPost200Decay, fitCatalogueSection)
 
 results = []
 
-no_steep_decay = swift_mapping[swift_mapping["steep_decay"].isin([True, False])]
-print(f"Attempting Fitting {len(no_steep_decay)} GRBs")
+steep_end_times = pd.to_numeric(swift_mapping["Steep_Decay_End_Time"], errors="coerce") # Convert steep decay end times to numeric values from the mapping table
+
+no_steep = swift_mapping["steep_decay"] == False # Include GRBs with no steep decay
+early_steep = ((swift_mapping["steep_decay"] == True) & (steep_end_times <= 200)) # Include GRBs with steep decay ending <= 200 seconds
+
+eligible_grbs = swift_mapping[no_steep | early_steep].copy() # Combine the two groups into one
+
+print(f"Attempting Fitting {len(eligible_grbs)} GRBs")
 progress = 0
 
-for swiftID, row in no_steep_decay.iterrows(): # Loop for each GRB with no steep decay
+for swiftID, row in eligible_grbs.iterrows(): # Loop for each GRB
     progress += 1 # Update progress tracker
 
     GRB = row["GRB"]
 
-    print(f"\nProcessing {GRB} ({swiftID}), {progress}/{len(no_steep_decay)}")
+    print(f"\nProcessing {GRB} ({swiftID}), {progress}/{len(eligible_grbs)}")
 
     data = storePickleCurveData(swiftID) # Load the GRB data
 
@@ -23,26 +29,24 @@ for swiftID, row in no_steep_decay.iterrows(): # Loop for each GRB with no steep
 
     exclude_ranges = data["exclude_ranges"] # Get the flare exclusion intervals
 
-    post_fit = fitPost200Decay(data, t_ref=200, fit_start=200, exclude_ranges=exclude_ranges) # Fit the decay after 200 seconds
+    post_fit = fitPost200Decay(data, fit_start=200, exclude_ranges=exclude_ranges) # Fit the decay after 200 seconds
 
     if post_fit is None:
         print(f"Skipping {GRB}: post-200s fit failed")
         continue
 
-    post_result = post_fit[0]
+    post_result, post_time_fit, post_lum_fit, t_ref = post_fit
 
-    local_fit = fitLocalDecay(data, t_break=200, time_range=1.25, exclude_ranges=exclude_ranges) # Fit locally around 200 seconds to estimate L_X,200 (+-250 seconds atm)
+    catalogue_fit = fitCatalogueSection(data, row)
 
-    if local_fit is None:
-        print(f"Skipping {GRB}: local fit failed")
+    if catalogue_fit is None:
+        print(f"Skipping {GRB}: catalogue fitting failed")
         continue
 
-    local_result = local_fit[0]
+    logL200, logL200_error, catalogue_alpha, fitting_times, fitting_luminosities = catalogue_fit
 
-    alpha = post_result.params["alpha"].value # Store alpha and error
+    alpha = post_result.params["alpha"].value
     alpha_error = post_result.params["alpha"].stderr
-    logL200 = local_result.params["logL200"].value # Store logL200 and error
-    logL200_error = local_result.params["logL200"].stderr
 
     L200 = 10**logL200 # Convert log luminosity back into luminosity
 

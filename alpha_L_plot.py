@@ -28,7 +28,7 @@ for swiftID, result in results.iterrows():
                     yerr=np.abs(result["alpha_error"]),
                     fmt="o", alpha=1, color='black', markersize=3, capsize=0)
 
-def linear_fitting():
+def linearFitting():
     '''Create an unweighted fitting'''
 
     fit_type = 'linear regression'
@@ -57,11 +57,11 @@ def linear_fitting():
 
     return fit_type
 
-def linear_model(x, beta):
+def linearModel(x, beta):
     '''Define linear model for odr'''
     return beta[0] * x + beta[1]
     
-def ODR_fitting():
+def ODRFitting():
     '''Create a fitting using the ODR module'''
 
     fit_type = "ODR"
@@ -72,16 +72,16 @@ def ODR_fitting():
     xerr = results["logL200_error"].to_numpy()
     yerr = results["alpha_error"].to_numpy()
 
-    odr_result = odrpack.odr_fit(linear_model, x, y, beta0=np.array([0.1, -2.0]), weight_x=1 / xerr**2, weight_y=1 / yerr**2) # Perform the ODR fitting using 0.1 and -2 as the initial estimates (based off previous fitting)
+    odr_result = odrpack.odr_fit(linearModel, x, y, beta0=np.array([0.1, -2.0]), weight_x=1 / xerr**2, weight_y=1 / yerr**2) # Perform the ODR fitting using 0.1 and -2 as the initial estimates (based off previous fitting)
     slope, intercept = odr_result.beta # Get values
     slope_error, intercept_error = odr_result.sd_beta # Get errors
 
     print(f"alpha = ({slope:.4f} ± {slope_error:.4f}) logL + ({intercept:.4f} ± {intercept_error:.4f})")
 
     x_line = np.linspace(x.min(), x.max(), 200) # Generate regression line
-    y_line = linear_model(x_line, odr_result.beta)
+    y_line = linearModel(x_line, odr_result.beta)
 
-    y_fit = linear_model(x, odr_result.beta) # Calculate residuals and RMS scatter
+    y_fit = linearModel(x, odr_result.beta) # Calculate residuals and RMS scatter
     residuals = y - y_fit
     
     rms = np.sqrt(np.mean(residuals**2))
@@ -95,7 +95,7 @@ def ODR_fitting():
 
     return fit_type
 
-def bootstrap_ODR(n_bootstrap=10000):
+def bootstrapODR(n_bootstrap=10000):
     '''Bootstrap the ODR regression to estimate slope uncertainty'''
 
     x = results["logL200"].to_numpy()
@@ -118,7 +118,7 @@ def bootstrap_ODR(n_bootstrap=10000):
         yerr_sample = yerr[indices]
 
         try:
-            bootstrap_result = odrpack.odr_fit(linear_model, x_sample, y_sample,  beta0=np.array([0.1, -2.0]), weight_x=1 / xerr_sample**2, weight_y=1 / yerr_sample**2)
+            bootstrap_result = odrpack.odr_fit(linearModel, x_sample, y_sample,  beta0=np.array([0.1, -2.0]), weight_x=1 / xerr_sample**2, weight_y=1 / yerr_sample**2)
 
             if bootstrap_result.success:
                 slopes.append(bootstrap_result.beta[0])
@@ -148,21 +148,21 @@ def bootstrap_ODR(n_bootstrap=10000):
 
     return slopes, intercepts
 
-def spearman_test(x, y):
+def spearmanTest(x, y):
     '''Perform a spearman test on the plot data'''
 
     rho, p_value = spearmanr(x, y) # Perform Spearman's rank correlation
 
     return f"Spearmans rank correlation: {rho:.4f}, P value: {p_value:.4e}"
 
-#fit_type = linear_fitting()
-fit_type = ODR_fitting()
-slopes, intercepts = bootstrap_ODR()
+#fit_type = linearFitting()
+fit_type = ODRFitting()
+slopes, intercepts = bootstrapODR()
 
 x = results["logL200"] # Select the logL200 as x
 y = results["alpha"] # Select the decay index as y
 
-print(spearman_test(x, y))
+print(spearmanTest(x, y))
 
 
 ax.set_xlabel(r"$\log_{10}(L_{\mathrm{X,200}})$ (erg s$^{-1}$)")

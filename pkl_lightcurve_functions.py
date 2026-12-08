@@ -473,7 +473,7 @@ def prepareFitting(GRB_data, fit_start, fit_sections, exclude_ranges=None):
     luminosities = np.asarray(luminosities)
     luminosity_errors = np.asarray(luminosity_errors)
 
-    if len(times) < 5: # Check that enough measurements are available
+    if len(times) < 10: # Check that enough measurements are available
         print("Not enough valid points for fitting.")
         return None
     
@@ -737,18 +737,25 @@ def fitPost200Decay(GRB_data, fit_start=200, fit_sections=("WTSLEW", "WT", "PC")
     log_lum = np.log10(lum_fit)
     sigma_log_lum = (lum_err_fit / (lum_fit * np.log(10))) # Convert luminosity uncertainties into log uncertainties
 
-    valid_errors = (np.isfinite(sigma_log_lum) & (sigma_log_lum > 0))
+    valid_errors = (np.isfinite(sigma_log_lum) & (sigma_log_lum > 0) & np.isfinite(log_lum) & np.isfinite(log_time))
 
-    if np.all(valid_errors): # Apply error weighting where possible
-        weights = 1 / sigma_log_lum
-    else:
-        weights = None
+    time_fit = time_fit[valid_errors]
+    lum_fit = lum_fit[valid_errors]
+    log_time = log_time[valid_errors]
+    log_lum = log_lum[valid_errors]
+    sigma_log_lum = sigma_log_lum[valid_errors]
+
+    if len(log_lum) < 10:
+        print("Not enough measurements with valid uncertainties for fitting.")
+        return None
+
+    weights = 1 / sigma_log_lum
 
     model = Model(powerLaw) # Create and fit the power-law model
 
     params = model.make_params(logLref=np.median(log_lum), alpha=1.0)
 
-    result = model.fit(log_lum, params, log_time=log_time, weights=weights)
+    result = model.fit(log_lum, params, log_time=log_time, weights=weights, scale_covar=False)
     
     if not result.success:
         print(f"Skipping {GRB_data['GRB']}: fitting unsuccessful")

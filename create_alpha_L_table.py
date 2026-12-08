@@ -27,45 +27,74 @@ for swiftID, row in eligible_grbs.iterrows(): # Loop for each GRB
         print(f"Skipping {GRB}: Failed to load data")
         continue
 
-    exclude_ranges = data["exclude_ranges"] # Get the flare exclusion intervals
+    redshift = pd.to_numeric(data.get("redshift"), errors="coerce")
 
-    post_fit = fitPost200Decay(data, fit_start=200, exclude_ranges=exclude_ranges) # Fit the decay after 200 seconds
+    exclude_ranges = data["exclude_ranges"]
 
-    if post_fit is None:
-        print(f"Skipping {GRB}: post-200s fit failed")
-        continue
+    alpha, alpha_error, catalogue_alpha, catalogue_alpha_error, logL200, logL200_error, L200, L200_error = np.nan, np.nan, np.nan, np.nan, np.nan, np.nan, np.nan, np.nan # Initialise as nan
 
-    post_result, post_time_fit, post_lum_fit, t_ref = post_fit
+    post200_success = False # Track if fitting succeeded for post 200s
+    catalogue_success = False # Track if fitting succeeded for L200
+
+    # Post 200s fitting
+
+    post_fit = fitPost200Decay(data, fit_start=200, exclude_ranges=exclude_ranges)
+
+    if post_fit is not None:
+        post_result, post_time_fit, post_lum_fit, t_ref = post_fit
+
+        alpha = post_result.params["alpha"].value
+        alpha_error = post_result.params["alpha"].stderr
+
+        if alpha_error is None:
+            alpha_error = np.nan
+
+        post200_success = True
+
+    else:
+        print(f"{GRB}: Post-200s fit failed")
+
+    # L200 fitting
 
     catalogue_fit = fitCatalogueSection(data, row)
 
-    if catalogue_fit is None:
-        print(f"Skipping {GRB}: catalogue fitting failed")
-        continue
+    if catalogue_fit is not None:
+        (logL200, logL200_error, catalogue_alpha, catalogue_alpha_error, fitting_times, fitting_luminosities) = catalogue_fit
 
-    logL200, logL200_error, catalogue_alpha, catalogue_alpha_error, fitting_times, fitting_luminosities = catalogue_fit
+        L200 = 10**logL200
 
-    alpha = post_result.params["alpha"].value
-    alpha_error = post_result.params["alpha"].stderr
+        if logL200_error is not None and np.isfinite(logL200_error):
+            L200_error = np.log(10) * L200 * logL200_error
 
-    L200 = 10**logL200 # Convert log luminosity back into luminosity
+        catalogue_success = True
 
-    if logL200_error is not None: # Convert uncertainty in log luminosity if it exists
-        L200_error = np.log(10) * L200 * logL200_error
     else:
-        L200_error = np.nan
+        print(f"{GRB}: Catalogue fitting failed")
+
+    if not post200_success and not catalogue_success: # If both fits failed, skip
+        print(f"Skipping {GRB}: Both fitting methods failed")
+        continue
 
     results.append({"GRB": GRB,
                     "Swift_ID": swiftID,
-                    "alpha": alpha, # from post200
-                    "alpha_error": alpha_error, 
-                    "catalogue_alpha": catalogue_alpha, # from L200 error propagation
+                    "redshift": redshift,
+                    "alpha": alpha, # from fitting
+                    "alpha_error": alpha_error,
+                    "catalogue_alpha": catalogue_alpha, # break time list
                     "catalogue_alpha_error": catalogue_alpha_error,
                     "L200": L200,
                     "L200_error": L200_error,
                     "logL200": logL200,
-                    "logL200_error": logL200_error})
+                    "logL200_error": logL200_error,
+                    "post200_fit_success": post200_success,
+                    "catalogue_fit_success": catalogue_success})
 
-results_df = pd.DataFrame(results) # Construct the results table
+
+results_df = pd.DataFrame(results)
+
 print(results_df)
+print(f"\nTotal GRBs saved: {len(results_df)}")
+print(f"Successful post-200s fits: {results_df['post200_fit_success'].sum()}")
+print(f"Successful catalogue fits: {results_df['catalogue_fit_success'].sum()}")
+
 results_df.to_csv("results/alpha_luminosity_results.csv", index=False)

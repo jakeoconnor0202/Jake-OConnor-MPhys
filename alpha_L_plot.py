@@ -5,6 +5,8 @@ from pathlib import Path
 import odrpack
 from scipy.stats import spearmanr
 
+include_redshift = False
+
 results_table = Path("results/alpha_luminosity_results.csv")
 
 results = pd.read_csv(results_table, dtype={"Swift_ID": str})
@@ -38,16 +40,17 @@ for swiftID, result in plot_results.iterrows(): # Plot error bars first, behind 
 
 known_redshift = np.isfinite(plot_results["redshift"]) # Get redshift
 
-if known_redshift.any(): 
-    z_values = plot_results.loc[known_redshift, "redshift"]
-    z_min = z_values.min()
-    z_max = z_values.max()
+if include_redshift == True:
+    if known_redshift.any(): 
+        z_values = plot_results.loc[known_redshift, "redshift"]
+        z_min = z_values.min()
+        z_max = z_values.max()
 
-    scatter = ax.scatter(plot_results.loc[known_redshift, "logL200"], # Create colour plot for redshifts of the GRBs
-                         plot_results.loc[known_redshift, "alpha"],
-                         c=z_values, cmap="RdYlGn", vmin=z_min, vmax=z_max, s=22, edgecolors="black", linewidths=0.3, zorder=3)
+        scatter = ax.scatter(plot_results.loc[known_redshift, "logL200"], # Create colour plot for redshifts of the GRBs
+                            plot_results.loc[known_redshift, "alpha"],
+                            c=z_values, cmap="RdYlGn", vmin=z_min, vmax=z_max, s=22, edgecolors="black", linewidths=0.3, zorder=3)
 
-    fig.colorbar(scatter, ax=ax, label="Redshift") # Label colour bar
+        fig.colorbar(scatter, ax=ax, label="Redshift") # Label colour bar
 
 def linearFitting():
     '''Create an unweighted fitting'''
@@ -188,7 +191,7 @@ print(spearmanTest(x, y))
 
 ax.set_xlabel(r"$\log_{10}(L_{\mathrm{X,200}})$ (erg s$^{-1}$)")
 ax.set_ylabel(r"$\alpha_{\mathrm{X,>200s}}$")
-ax.set_title(f"GRB X-ray luminosity decay correlation for {len(plot_results)} non-steep decay GRBs")
+ax.set_title(f"GRB X-ray luminosity decay correlation for {len(plot_results)} GRBs")
 ax.grid(True, which="both", alpha=0.2)
 
 ax.legend()

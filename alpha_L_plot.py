@@ -7,33 +7,54 @@ from scipy.stats import spearmanr
 
 results_table = Path("results/alpha_luminosity_results.csv")
 
-results = pd.read_csv(results_table , dtype={"Swift_ID": str}) # Load the results
-results["GRB_ID"] = (results["GRB"].str.extract(r"(\d{6}[A-Z]?)", expand=False).str.upper()) # Extract GRB name
+results = pd.read_csv(results_table, dtype={"Swift_ID": str})
+results["GRB_ID"] = (results["GRB"].str.extract(r"(\d{6}[A-Z]?)", expand=False).str.upper())
+results = results.set_index("Swift_ID")
 
-results = results.set_index("Swift_ID") # Use swift ID as the lookup index
+numeric_columns = ["alpha", "alpha_error", "logL200", "logL200_error", "redshift"]
 
-alpha = results["alpha"] # Store alpha and error
-alpha_error = results["alpha_error"]
-logL200 = results["logL200"] # Store logL200 and error
-logL200_error = results["logL200_error"]
-L200 = results["logL200_error"]# Store logL200 and error
-L200_error = results["logL200_error"]
+for column in numeric_columns:
+    results[column] = pd.to_numeric(results[column], errors="coerce")
+
+valid_fits = (np.isfinite(results["alpha"]) & np.isfinite(results["logL200"])) # Select only rows with both fittings
+
+plot_results = results.loc[valid_fits].copy()
+
+print(f"\nTotal GRBs: {len(results)}")
+print(f"GRBs with both fits available: {len(plot_results)}")
+
+valid_odr = (np.isfinite(plot_results["logL200_error"]) & np.isfinite(plot_results["alpha_error"]) & (plot_results["logL200_error"] > 0) & (plot_results["alpha_error"] > 0)) # only valid uncertainties used in ODR
+odr_results = plot_results.loc[valid_odr].copy()
+
+print(f"GRBs available for ODR fitting: {len(odr_results)}")
 
 fig, ax = plt.subplots(figsize=(10, 6))
 
-for swiftID, result in results.iterrows():
+for swiftID, result in plot_results.iterrows(): # Plot error bars first, behind the coloured points
+    xerr = (abs(result["logL200_error"]) if np.isfinite(result["logL200_error"]) else None)
+    yerr = (abs(result["alpha_error"]) if np.isfinite(result["alpha_error"]) else None)
+    
+    ax.errorbar(result["logL200"], result["alpha"], xerr=xerr, yerr=yerr, fmt="none", ecolor="gray", alpha=0.8, capsize=0, zorder=1)
 
-    ax.errorbar(result["logL200"], result["alpha"],
-                    xerr=np.abs(result["logL200_error"]),
-                    yerr=np.abs(result["alpha_error"]),
-                    fmt="o", alpha=1, color='black', markersize=3, capsize=0)
+known_redshift = np.isfinite(plot_results["redshift"]) # Get redshift
+
+if known_redshift.any(): 
+    z_values = plot_results.loc[known_redshift, "redshift"]
+    z_min = z_values.min()
+    z_max = z_values.max()
+
+    scatter = ax.scatter(plot_results.loc[known_redshift, "logL200"], # Create colour plot for redshifts of the GRBs
+                         plot_results.loc[known_redshift, "alpha"],
+                         c=z_values, cmap="RdYlGn", vmin=z_min, vmax=z_max, s=22, edgecolors="black", linewidths=0.3, zorder=3)
+
+    fig.colorbar(scatter, ax=ax, label="Redshift") # Label colour bar
 
 def linearFitting():
     '''Create an unweighted fitting'''
 
     fit_type = 'linear regression'
-    x = results["logL200"].to_numpy()
-    y = results["alpha"].to_numpy()
+    x = plot_results["logL200"].to_numpy()
+    y = plot_results["alpha"].to_numpy()
 
     slope, intercept = np.polyfit(x, y, 1) # Linear regression using numpy polyfit
 
@@ -66,13 +87,14 @@ def ODRFitting():
 
     fit_type = "ODR"
 
-    x = results["logL200"].to_numpy()
-    y = results["alpha"].to_numpy()
+    x = odr_results["logL200"].to_numpy()
+    y = odr_results["alpha"].to_numpy()
 
-    xerr = results["logL200_error"].to_numpy()
-    yerr = results["alpha_error"].to_numpy()
+    xerr = odr_results["logL200_error"].to_numpy()
+    yerr = odr_results["alpha_error"].to_numpy()
 
     odr_result = odrpack.odr_fit(linearModel, x, y, beta0=np.array([0.1, -2.0]), weight_x=1 / xerr**2, weight_y=1 / yerr**2) # Perform the ODR fitting using 0.1 and -2 as the initial estimates (based off previous fitting)
+    
     slope, intercept = odr_result.beta # Get values
     slope_error, intercept_error = odr_result.sd_beta # Get errors
 
@@ -98,10 +120,10 @@ def ODRFitting():
 def bootstrapODR(n_bootstrap=10000):
     '''Bootstrap the ODR regression to estimate slope uncertainty'''
 
-    x = results["logL200"].to_numpy()
-    y = results["alpha"].to_numpy()
-    xerr = np.abs(results["logL200_error"].to_numpy())
-    yerr = np.abs(results["alpha_error"].to_numpy())
+    x = odr_results["logL200"].to_numpy()
+    y = odr_results["alpha"].to_numpy()
+    xerr = np.abs(odr_results["logL200_error"].to_numpy())
+    yerr = np.abs(odr_results["alpha_error"].to_numpy())
 
     rng = np.random.default_rng(67) # Pick random using seed
 
@@ -159,20 +181,18 @@ def spearmanTest(x, y):
 fit_type = ODRFitting()
 slopes, intercepts = bootstrapODR()
 
-x = results["logL200"] # Select the logL200 as x
-y = results["alpha"] # Select the decay index as y
+x = plot_results["logL200"] # Select the logL200 as x
+y = plot_results["alpha"] # Select the decay index as y
 
 print(spearmanTest(x, y))
 
-
 ax.set_xlabel(r"$\log_{10}(L_{\mathrm{X,200}})$ (erg s$^{-1}$)")
 ax.set_ylabel(r"$\alpha_{\mathrm{X,>200s}}$")
-ax.set_title(f"GRB X-ray luminosity decay correlation for {len(results)} non-steep decay GRBs")
+ax.set_title(f"GRB X-ray luminosity decay correlation for {len(plot_results)} non-steep decay GRBs")
 ax.grid(True, which="both", alpha=0.2)
 
 ax.legend()
 fig.tight_layout()
 
-
-plt.savefig(f"other_plots/non-steep-decay alpha luminosity with both fittings.png", dpi=300, bbox_inches="tight")
+plt.savefig(f"other_plots/non-steep-decay alpha luminosity with both fittings with redshifts.png", dpi=300, bbox_inches="tight")
 plt.show()

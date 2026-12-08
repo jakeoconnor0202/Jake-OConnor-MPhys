@@ -43,7 +43,7 @@ for swiftID, row in eligible_grbs.iterrows(): # Loop for each GRB
         print(f"Skipping {GRB}: catalogue fitting failed")
         continue
 
-    logL200, logL200_error, catalogue_alpha, fitting_times, fitting_luminosities = catalogue_fit
+    logL200, logL200_error, catalogue_alpha, catalogue_alpha_error, fitting_times, fitting_luminosities = catalogue_fit
 
     alpha = post_result.params["alpha"].value
     alpha_error = post_result.params["alpha"].stderr
@@ -57,8 +57,10 @@ for swiftID, row in eligible_grbs.iterrows(): # Loop for each GRB
 
     results.append({"GRB": GRB,
                     "Swift_ID": swiftID,
-                    "alpha": alpha,
-                    "alpha_error": alpha_error,
+                    "alpha": alpha, # from post200
+                    "alpha_error": alpha_error, 
+                    "catalogue_alpha": catalogue_alpha, # from L200 error propagation
+                    "catalogue_alpha_error": catalogue_alpha_error,
                     "L200": L200,
                     "L200_error": L200_error,
                     "logL200": logL200,

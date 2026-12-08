@@ -504,12 +504,15 @@ def fitCatalogueSection(GRB_data, mapping_row):
         return ast.literal_eval(value)
     
     alphas = fixList(mapping_row["alpha_list"])
+    alpha_errors = fixList(mapping_row["alpha_errors_list"])
     breaks_obs = fixList(mapping_row["break_list"])
 
     alphas = np.array([np.nan if x is None else x for x in alphas], dtype=float)
+    alpha_errors = np.array([np.nan if x is None else x for x in alpha_errors], dtype=float)
     breaks_obs = np.array([np.nan if x is None else x for x in breaks_obs], dtype=float)
 
     alphas = alphas[np.isfinite(alphas)] # Keep valid alpha values
+    alpha_errors = alpha_errors[np.isfinite(alphas)] # Keep valid alpha values
     breaks_obs = breaks_obs[np.isfinite(breaks_obs)] # Keep valid break values
 
     z = GRB_data["redshift"]
@@ -522,6 +525,13 @@ def fitCatalogueSection(GRB_data, mapping_row):
         return None
 
     alpha = alphas[section_index]
+    alpha_error_90 = alpha_errors[section_index]
+
+    if not np.isfinite(alpha_error_90) or alpha_error_90 < 0:
+        print("Missing or invalid alpha uncertainty")
+        return None
+
+    alpha_error = alpha_error_90 / 1.645 # Convert 90% confidence error to approximately 1 sigma : 1.645 for an approximately Gaussian symmetric error
 
     fitting_times = []
     fitting_luminosities = []
@@ -564,14 +574,42 @@ def fitCatalogueSection(GRB_data, mapping_row):
     if len(fitting_times) < 2: # Catch for if the normalisation cannot be calculated due to a lack of points
         print("Not enough measurements in the catalogue section containing 200s to calculate normalisation")
         return None
-    
+        
     logL200_values = (np.log10(fitting_luminosities) + alpha * np.log10(fitting_times / 200)) # Calculate the normalisation (logL200) for each selected measurement
 
-    logL200 = np.mean(logL200_values) # Fit the normalisation as the mean of measurements in the fitting range
+    sigma_luminosity = (fitting_luminosity_errors / (fitting_luminosities * np.log(10))) # Propagate error in luminosity
+    sigma_time = (alpha * fitting_time_errors / (fitting_times * np.log(10))) # Propagate time uncertainty
 
-    logL200_error = np.std(logL200_values, ddof=1) / np.sqrt(len(logL200_values))  # Calculate uncertainty in the mean log luminosity
+    sigma_logL200 = np.sqrt(sigma_luminosity**2 + sigma_time**2) # Find logL200 error using the time and luminosity errors
 
-    return logL200, logL200_error, alpha, fitting_times, fitting_luminosities
+    valid_errors = (np.isfinite(sigma_logL200) & (sigma_logL200 > 0) & np.isfinite(logL200_values)) # Only keep measurements with valid uncertainties
+    logL200_values = logL200_values[valid_errors]
+    sigma_logL200 = sigma_logL200[valid_errors]
+
+    if len(logL200_values) < 2:
+        print("Not enough measurements with valid uncertainties to find logL200")
+        return None
+
+    weights = 1 / sigma_logL200**2 # Calculate inverse variance weighted mean
+    
+    logL200 = np.sum(weights * logL200_values) / np.sum(weights) # Weighted mean of the individual logL200 estimates
+    logL200_measurement_error = 1 / np.sqrt(np.sum(weights)) # Measurement contribution to the uncertainty
+
+    weighted_mean_x = np.sum(weights * np.log10(fitting_times[valid_errors] / 200)) / np.sum(weights) # Calculate weighted mean of log10(t / 200)
+
+    alpha_contribution = alpha_error * abs(weighted_mean_x) # Contribution from the shared catalogue alpha uncertainty
+
+    logL200_error = np.sqrt(logL200_measurement_error**2 + alpha_contribution**2) # Combine measurement and alpha uncertainties
+
+    chi_squared = np.sum(weights * (logL200_values - logL200)**2)
+
+    reduced_chi_squared = chi_squared / (len(logL200_values) - 1)
+
+    print(f"Weighted logL200: {logL200:.4f} ± {logL200_error:.4f}")
+    print(f"Reduced chi-squared: {reduced_chi_squared:.3f}")
+
+    return logL200, logL200_error, alpha, alpha_error, fitting_times[valid_errors], fitting_luminosities[valid_errors]
+
 
 def plotCatalogueDecay(ax, GRB_data, mapping_row, logL200, t_min, t_max):
     """Plot the Swift catalogue broken power-law model on a luminosity light curve.

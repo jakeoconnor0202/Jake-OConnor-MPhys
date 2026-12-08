@@ -38,7 +38,7 @@ if GRB_data is not None:
 
     if catalogue_fit is not None: # Only works if a fitting is applied
 
-        logL200, logL200_error, catalogue_alpha, fitting_times, fitting_luminosities = catalogue_fit # Assign variables to the returned data
+        logL200, logL200_error, catalogue_alpha, catalogue_alpha_error, fitting_times, fitting_luminosities = catalogue_fit # Assign variables to the returned data
 
         L200 = 10**logL200 # Calculate L200 from the log
         L200_error = np.log(10) * L200 * logL200_error

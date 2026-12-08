@@ -1,3 +1,4 @@
+import numpy as np
 import html
 import swifttools.ukssdc.query as uq
 import pandas as pd
@@ -68,6 +69,27 @@ def parseFlareTimes(value):
         intervals.append([start, end])
 
     return intervals
+
+def fixCatalogueError(value):
+    '''Convert asymmetric catalogue errors into a representative symmetric error'''
+
+    if pd.isna(value):
+        return float("nan")
+
+    value = html.unescape(str(value)).strip() # Fix formatting to be consistent
+
+    if value.upper() in {"", "N/A", "NA", "TBD"}:
+        return float("nan")
+
+    parts = [part.strip() for part in value.split(",") if part.strip()] # Split the positive and negative errors
+   
+    errors = [fixCatalogueNumber(part) for part in parts] # Convert each side into a number
+    errors = [abs(float(error)) for error in errors if pd.notna(error)] # Keep valid numerical errors and use their absolute magnitudes
+
+    if len(errors) == 0:
+        return float("nan")
+
+    return np.mean(errors) # Average the two sides to obtain the representative symmetric error
 
 def createSwiftGRBMapping():
     '''Use swifttools query function to catalogue all GRBs'''
@@ -168,9 +190,13 @@ def createSwiftGRBMapping():
     break_list = [f"break_{i}" for i in range(1, 6)] # Get the break times
     break_errors_list = [f"D_break_{i}" for i in range(1, 6)] # Break time errors
 
-    for column_list in [alpha_list, alpha_errors_list, break_list, break_errors_list]:
+    for column_list in [alpha_list, break_list]: # Convert alpha values and break times
         for column in column_list:
             xrt_catalogue[column] = xrt_catalogue[column].map(fixCatalogueNumber)
+
+    for column_list in [alpha_errors_list, break_errors_list]: # Convert alpha and break uncertainties
+        for column in column_list:
+            xrt_catalogue[column] = xrt_catalogue[column].map(fixCatalogueError) # Use error function
 
     catalogue_lookup = (xrt_catalogue.dropna(subset=["GRB_Key"]).drop_duplicates(subset="GRB_Key").set_index("GRB_Key"))
 

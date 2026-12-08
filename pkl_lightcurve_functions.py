@@ -473,7 +473,7 @@ def prepareFitting(GRB_data, fit_start, fit_sections, exclude_ranges=None):
     luminosities = np.asarray(luminosities)
     luminosity_errors = np.asarray(luminosity_errors)
 
-    if len(times) < 10: # Check that enough measurements are available
+    if len(times) < 5: # Check that enough measurements are available
         print("Not enough valid points for fitting.")
         return None
     
@@ -502,7 +502,7 @@ def fitCatalogueSection(GRB_data, mapping_row):
         
         value = re.sub(r"\bnan\b", "None", str(value)) # Convert the CSV string representation back into a Python list
         return ast.literal_eval(value)
-    
+
     alphas = fixList(mapping_row["alpha_list"])
     alpha_errors = fixList(mapping_row["alpha_errors_list"])
     breaks_obs = fixList(mapping_row["break_list"])
@@ -512,7 +512,8 @@ def fitCatalogueSection(GRB_data, mapping_row):
     breaks_obs = np.array([np.nan if x is None else x for x in breaks_obs], dtype=float)
 
     alphas = alphas[np.isfinite(alphas)] # Keep valid alpha values
-    alpha_errors = alpha_errors[np.isfinite(alphas)] # Keep valid alpha values
+    alpha_errors = alpha_errors[np.isfinite(alpha_errors)] # Keep valid alpha values
+    
     breaks_obs = breaks_obs[np.isfinite(breaks_obs)] # Keep valid break values
 
     z = GRB_data["redshift"]
@@ -568,8 +569,10 @@ def fitCatalogueSection(GRB_data, mapping_row):
         fitting_time_errors.extend(time_error[valid])
         fitting_luminosity_errors.extend(luminosity_error[valid])
 
-    fitting_times = np.asarray(fitting_times)
-    fitting_luminosities = np.asarray(fitting_luminosities)
+    fitting_times = np.asarray(fitting_times, dtype=float)
+    fitting_luminosities = np.asarray(fitting_luminosities, dtype=float)
+    fitting_time_errors = np.asarray(fitting_time_errors, dtype=float)
+    fitting_luminosity_errors = np.asarray(fitting_luminosity_errors, dtype=float)
 
     if len(fitting_times) < 2: # Catch for if the normalisation cannot be calculated due to a lack of points
         print("Not enough measurements in the catalogue section containing 200s to calculate normalisation")
@@ -610,7 +613,6 @@ def fitCatalogueSection(GRB_data, mapping_row):
 
     return logL200, logL200_error, alpha, alpha_error, fitting_times[valid_errors], fitting_luminosities[valid_errors]
 
-
 def plotCatalogueDecay(ax, GRB_data, mapping_row, logL200, t_min, t_max):
     """Plot the Swift catalogue broken power-law model on a luminosity light curve.
     
@@ -638,13 +640,15 @@ def plotCatalogueDecay(ax, GRB_data, mapping_row, logL200, t_min, t_max):
         return ast.literal_eval(value)
 
     alphas = fixList(mapping_row["alpha_list"])
+    alpha_errors = fixList(mapping_row["alpha_errors_list"])
     breaks_obs = fixList(mapping_row["break_list"])
 
     alphas = np.array([np.nan if x is None else x for x in alphas], dtype=float) # Convert alpha list into an array
+    alpha_errors = np.array([np.nan if x is None else x for x in alpha_errors], dtype=float)
     breaks_obs = np.array([np.nan if x is None else x for x in breaks_obs], dtype=float) # Convert break list into an array
 
-    valid_alphas = np.isfinite(alphas) # Remove missing alphas from the lists
-    alphas = alphas[valid_alphas]
+    alphas = alphas[np.isfinite(alphas)] # Keep valid alpha values
+    alpha_errors = alpha_errors[np.isfinite(alpha_errors)] # Keep valid alpha values
 
     valid_breaks = np.isfinite(breaks_obs) & (breaks_obs > 0) # Remove missing and negative values from break list
     breaks_obs = breaks_obs[valid_breaks]

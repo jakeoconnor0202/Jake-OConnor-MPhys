@@ -73,7 +73,6 @@ def multipleCountRatePlot(grb_data):
     plt.tight_layout()
     plt.show()
 
-
 def multipleFluxPlot(grb_data, inc_errors=False):
 
     fig, ax = plt.subplots(figsize=(12, 7))

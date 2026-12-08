@@ -414,16 +414,14 @@ def storeObservedFluxData(swift_ID):
     if not flux_curves:
         return None
 
-    return {
-        "Swift_ID": str(swift_ID).zfill(8),
-        "flux_curves": flux_curves
-    }
+    return {"Swift_ID": str(swift_ID).zfill(8),
+            "flux_curves": flux_curves}
 
-def powerLaw(log_time, logL200, alpha):
+def powerLaw(log_time, logLref, alpha):
     """Power law expressed in log10 space."""
-    return logL200 - alpha * log_time
+    return logLref - alpha * log_time
 
-def prepare_fitting(GRB_data, fit_start, fit_sections, exclude_ranges=None):
+def prepareFitting(GRB_data, fit_start, fit_sections, exclude_ranges=None):
     """Prepare luminosities and times for lmfit modelling
 
     Parameters
@@ -452,15 +450,20 @@ def prepare_fitting(GRB_data, fit_start, fit_sections, exclude_ranges=None):
             continue
 
         time = curve["TimeRest"]
+        time_errpos = curve["TimeRestPos"]
+        time_errneg = curve["TimeRestNeg"]
         lum = curve["Luminosity"]
         lum_errpos = curve["LuminosityPos"]
         lum_errneg = curve["LuminosityNeg"]
 
-        valid = ((time >= fit_start) & (time > 0) & (lum > 0) & np.isfinite(time) & np.isfinite(lum) & np.isfinite(lum_errpos) & np.isfinite(lum_errneg)) # Filter used as before
+        lum_frac_error = ( 0.5 * (np.abs(lum_errpos) + np.abs(lum_errneg)) / lum) # Add max fractional error size for values to be considered
+        time_frac_error = ( 0.5 * (np.abs(time_errpos) + np.abs(time_errneg)) / time) # Add max fractional error size for values to be considered
+
+        valid = ((time >= fit_start) & (time > 0) & (lum > 0) & np.isfinite(time) & np.isfinite(lum) & np.isfinite(lum_errpos) & np.isfinite(lum_errneg) & (lum_frac_error <= 1) & (time_frac_error <= 1)) # Filter used as before
 
         for lower, upper in exclude_ranges.get(section, []): # Exclude any manually identified flare intervals
             valid &= ~((time >= lower) & (time <= upper))
-
+        
         times.extend(time[valid])
         luminosities.extend(lum[valid])
 
@@ -470,7 +473,7 @@ def prepare_fitting(GRB_data, fit_start, fit_sections, exclude_ranges=None):
     luminosities = np.asarray(luminosities)
     luminosity_errors = np.asarray(luminosity_errors)
 
-    if len(times) < 3: # Check that enough measurements are available
+    if len(times) < 10: # Check that enough measurements are available
         print("Not enough valid points for fitting.")
         return None
     
@@ -522,6 +525,8 @@ def fitCatalogueSection(GRB_data, mapping_row):
 
     fitting_times = []
     fitting_luminosities = []
+    fitting_time_errors = []
+    fitting_luminosity_errors = []
 
     for section, curve in GRB_data["luminosity"].items(): # Get luminosity data from the relevant section
 
@@ -529,12 +534,19 @@ def fitCatalogueSection(GRB_data, mapping_row):
             continue
 
         time = curve["TimeRest"]
+        time_errpos = curve["TimeRestPos"]
+        time_errneg = curve["TimeRestNeg"]
         luminosity = curve["Luminosity"]
+        lum_errpos = curve["LuminosityPos"]
+        lum_errneg = curve["LuminosityNeg"]
+
+        time_error = 0.5 * (np.abs(time_errpos) + np.abs(time_errneg)) # Convert the asymmetric errors into approximate symmetric errors for time
+        luminosity_error = 0.5 * (np.abs(lum_errpos) + np.abs(lum_errneg)) # Then luminosity
 
         lower_bound = breaks_rest[section_index - 1] if section_index > 0 else 0 # Select measurements within the catalogue segment
         upper_bound = breaks_rest[section_index] if section_index < len(breaks_rest) else np.inf
 
-        valid = ((time >= lower_bound) & (time < upper_bound) & (time > 0) & np.isfinite(time) & np.isfinite(luminosity) & (luminosity > 0))
+        valid = ((time >= lower_bound) & (time < upper_bound) & (time > 0) & (luminosity > 0) & np.isfinite(time) & np.isfinite(time_error) & np.isfinite(luminosity) & np.isfinite(luminosity_error) & (time_error >= 0) & (luminosity_error >= 0))
 
         exclude_ranges = GRB_data["exclude_ranges"].get(section, []) # Exclude measurements within flare intervals
 
@@ -543,6 +555,8 @@ def fitCatalogueSection(GRB_data, mapping_row):
 
         fitting_times.extend(time[valid])
         fitting_luminosities.extend(luminosity[valid])
+        fitting_time_errors.extend(time_error[valid])
+        fitting_luminosity_errors.extend(luminosity_error[valid])
 
     fitting_times = np.asarray(fitting_times)
     fitting_luminosities = np.asarray(fitting_luminosities)
@@ -555,7 +569,9 @@ def fitCatalogueSection(GRB_data, mapping_row):
 
     logL200 = np.mean(logL200_values) # Fit the normalisation as the mean of measurements in the fitting range
 
-    return logL200, alpha, fitting_times, fitting_luminosities
+    logL200_error = np.std(logL200_values, ddof=1) / np.sqrt(len(logL200_values))  # Calculate uncertainty in the mean log luminosity
+
+    return logL200, logL200_error, alpha, fitting_times, fitting_luminosities
 
 def plotCatalogueDecay(ax, GRB_data, mapping_row, logL200, t_min, t_max):
     """Plot the Swift catalogue broken power-law model on a luminosity light curve.
@@ -639,7 +655,7 @@ def plotCatalogueDecay(ax, GRB_data, mapping_row, logL200, t_min, t_max):
 
         ax.plot(time_line, luminosity_line, color="orange", linewidth=2, linestyle="-", zorder=7, label="Swift catalogue broken power law" if i == 0 else None)
     
-def fitPost200Decay(GRB_data, t_ref=200, fit_start=200, fit_sections=("WTSLEW", "WT", "PC"), exclude_ranges=None):
+def fitPost200Decay(GRB_data, fit_start=200, fit_sections=("WTSLEW", "WT", "PC"), exclude_ranges=None):
     """Fit a power law to all valid luminosity measurements after fit_start (defaults to 200s) in the rest frame.
 
     Parameters
@@ -655,8 +671,14 @@ def fitPost200Decay(GRB_data, t_ref=200, fit_start=200, fit_sections=("WTSLEW", 
     exclude_ranges : dict
         Time intervals that are excluded, in rest-frame seconds for each section if needed 
     """
+    
+    steep_end = GRB_data["steep_decay_end_time"]
 
-    fitting_data = prepare_fitting(GRB_data, fit_start=fit_start, fit_sections=fit_sections, exclude_ranges=exclude_ranges)
+    if pd.notna(steep_end):
+        fit_start = max(fit_start, steep_end) # Start the fitting from the highest of either the default fit start or the steep decay end time
+    print(f"Starting fitting at {fit_start:.1f} s")
+
+    fitting_data = prepareFitting(GRB_data, fit_start=fit_start, fit_sections=fit_sections, exclude_ranges=exclude_ranges)
     
     if fitting_data is None:
         return None
@@ -666,6 +688,8 @@ def fitPost200Decay(GRB_data, t_ref=200, fit_start=200, fit_sections=("WTSLEW", 
     time_fit = times
     lum_fit = luminosities
     lum_err_fit = luminosity_errors
+
+    t_ref = np.exp(np.mean(np.log(time_fit)))
 
     log_time = np.log10(time_fit / t_ref) # Convert to log space
     log_lum = np.log10(lum_fit)
@@ -680,7 +704,7 @@ def fitPost200Decay(GRB_data, t_ref=200, fit_start=200, fit_sections=("WTSLEW", 
 
     model = Model(powerLaw) # Create and fit the power-law model
 
-    params = model.make_params(logL200=np.median(log_lum), alpha=1.0)
+    params = model.make_params(logLref=np.median(log_lum), alpha=1.0)
 
     result = model.fit(log_lum, params, log_time=log_time, weights=weights)
     
@@ -698,7 +722,7 @@ def fitPost200Decay(GRB_data, t_ref=200, fit_start=200, fit_sections=("WTSLEW", 
 
     print(result.fit_report())
 
-    return result, time_fit, lum_fit
+    return result, time_fit, lum_fit, t_ref
 
 def addFlareRanges(GRB_data, swiftID):
     """Retrieve obs frame flare intervals and convert them to rest frame times.

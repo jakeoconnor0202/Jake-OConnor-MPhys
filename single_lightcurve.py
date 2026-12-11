@@ -6,7 +6,7 @@ swift_mapping = swift_mapping[(swift_mapping["Has_Pickle"]) & (swift_mapping["Ha
 
 print(f"{len(swift_mapping)} available GRBs")
 
-GRB_name = "190106A"
+GRB_name = "101219B"
 match = swift_mapping.loc[swift_mapping["GRB"].str.contains(GRB_name, na=False)]
 swiftID = match.index[0]
 #swiftID = "00799669"
@@ -95,7 +95,10 @@ if GRB_data is not None:
             
             post_log_time = np.log10(post_time_line / t_ref) # Use the same reference time as the fitting function
 
-            post_log_lum = post_result.eval(log_time=post_log_time)
+            logLref = post_result.params["logLref"].value
+            alpha = post_result.params["alpha"].value
+
+            post_log_lum = logLref - alpha * post_log_time
             
             post_lum_line = 10**post_log_lum
 

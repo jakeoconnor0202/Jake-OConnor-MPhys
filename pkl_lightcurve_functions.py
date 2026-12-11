@@ -5,7 +5,7 @@ import pandas as pd
 from astropy.cosmology import FlatLambdaCDM
 import dill
 from pathlib import Path
-from lmfit import Model
+from lmfit import Minimizer, Parameters, fit_report
 import json
 import re
 import ast
@@ -441,6 +441,7 @@ def prepareFitting(GRB_data, fit_start, fit_sections, exclude_ranges=None):
     times = []
     luminosities = []
     luminosity_errors = []
+    time_errors = []
 
     for section in fit_sections: # Collect data from requested lightcurve sections
 
@@ -463,13 +464,18 @@ def prepareFitting(GRB_data, fit_start, fit_sections, exclude_ranges=None):
 
         for lower, upper in exclude_ranges.get(section, []): # Exclude any manually identified flare intervals
             valid &= ~((time >= lower) & (time <= upper))
-        
+
+        time_error = 0.5 * (np.abs(time_errpos) + np.abs(time_errneg))
+        time_frac_error = time_error / time
+
         times.extend(time[valid])
         luminosities.extend(lum[valid])
+        time_errors.extend(time_error[valid])
 
         luminosity_errors.extend(0.5 * (np.abs(lum_errpos[valid]) + np.abs(lum_errneg[valid]))) # Approximate asymmetric uncertainties as symmetric
 
     times = np.asarray(times)
+    time_errors = np.asarray(time_errors)
     luminosities = np.asarray(luminosities)
     luminosity_errors = np.asarray(luminosity_errors)
 
@@ -480,10 +486,11 @@ def prepareFitting(GRB_data, fit_start, fit_sections, exclude_ranges=None):
     order = np.argsort(times)
 
     times = times[order]
+    time_errors = time_errors[order]
     luminosities = luminosities[order]
     luminosity_errors = luminosity_errors[order]
 
-    return times, luminosities, luminosity_errors
+    return times, time_errors, luminosities, luminosity_errors
 
 def fitCatalogueSection(GRB_data, mapping_row):
     '''Find L200 using the section of the local fitting
@@ -725,38 +732,42 @@ def fitPost200Decay(GRB_data, fit_start=200, fit_sections=("WTSLEW", "WT", "PC")
     if fitting_data is None:
         return None
 
-    times, luminosities, luminosity_errors = fitting_data
+    times, time_errors, luminosities, luminosity_errors = fitting_data
 
-    time_fit = times
-    lum_fit = luminosities
-    lum_err_fit = luminosity_errors
+    t_ref = np.exp(np.mean(np.log(times)))
 
-    t_ref = np.exp(np.mean(np.log(time_fit)))
+    log_time = np.log10(times / t_ref) # Convert to log space
+    log_lum = np.log10(luminosities)
+    sigma_log_lum = (luminosity_errors / (luminosities * np.log(10))) # Convert luminosity uncertainties into log uncertainties
+    sigma_log_time = time_errors / (times * np.log(10)) # Convert time uncertainties into log space
 
-    log_time = np.log10(time_fit / t_ref) # Convert to log space
-    log_lum = np.log10(lum_fit)
-    sigma_log_lum = (lum_err_fit / (lum_fit * np.log(10))) # Convert luminosity uncertainties into log uncertainties
+    valid = (np.isfinite(log_time) & np.isfinite(log_lum) & np.isfinite(sigma_log_lum) & np.isfinite(sigma_log_time) & (sigma_log_lum > 0) & (sigma_log_time >= 0))
 
-    valid_errors = (np.isfinite(sigma_log_lum) & (sigma_log_lum > 0) & np.isfinite(log_lum) & np.isfinite(log_time))
+    time_fit = times[valid]
+    lum_fit = luminosities[valid]
+    log_time = log_time[valid]
+    log_lum = log_lum[valid]
+    sigma_log_lum = sigma_log_lum[valid]
+    sigma_log_time = sigma_log_time[valid]
 
-    time_fit = time_fit[valid_errors]
-    lum_fit = lum_fit[valid_errors]
-    log_time = log_time[valid_errors]
-    log_lum = log_lum[valid_errors]
-    sigma_log_lum = sigma_log_lum[valid_errors]
+    def residual(params, log_time, log_lum, sigma_log_lum, sigma_log_time): # Define the residual function, including time uncertainty
 
-    if len(log_lum) < 10:
-        print("Not enough measurements with valid uncertainties for fitting.")
-        return None
+        logLref = params["logLref"].value
+        alpha = params["alpha"].value
 
-    weights = 1 / sigma_log_lum
+        model = logLref - alpha * log_time
+        sigma_effective = np.sqrt(sigma_log_lum**2 + (alpha * sigma_log_time)**2) # Effective uncertainty from both axes
 
-    model = Model(powerLaw) # Create and fit the power-law model
+        return (model - log_lum) / sigma_effective
 
-    params = model.make_params(logLref=np.median(log_lum), alpha=1.0)
+    params = Parameters() # Initialise fitting parameters
+    params.add("logLref", value=np.median(log_lum))
+    params.add("alpha", value=1.0)
 
-    result = model.fit(log_lum, params, log_time=log_time, weights=weights)
-    
+    minimizer = Minimizer(residual, params, fcn_args=(log_time, log_lum, sigma_log_lum, sigma_log_time)) # Perform the lmfit minimisation
+
+    result = minimizer.minimize(method="leastsq")
+
     if not result.success:
         print(f"Skipping {GRB_data['GRB']}: fitting unsuccessful")
         return None
@@ -764,12 +775,10 @@ def fitPost200Decay(GRB_data, fit_start=200, fit_sections=("WTSLEW", "WT", "PC")
     alpha = result.params["alpha"].value
     alpha_error = result.params["alpha"].stderr
 
-    print(f"Post-{fit_start} s fit: {len(time_fit)} measurements, Decay index: {alpha:.4f}")
+    print(f"Post-{fit_start} s fit: {len(time_fit)} measurements, alpha: {alpha:.4f} +- {alpha_error:.4f}")
 
-    if alpha_error is not None:
-        print(f"Uncertainty: {alpha_error:.4f}")
-
-    print(result.fit_report())
+    print(f"Reduced chi-squared: {result.redchi:.3f}")
+    print(fit_report(result))
 
     return result, time_fit, lum_fit, t_ref
 
